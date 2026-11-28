@@ -163,7 +163,7 @@ func newInventoryCmd(o *options) *cobra.Command {
 		},
 	}
 	sf.register(list)
-	cmd.AddCommand(list)
+	cmd.AddCommand(list, newInventoryShowCmd(o), newInventoryAccessCmd(o))
 	return cmd
 }
 
@@ -227,12 +227,13 @@ func (o *options) executeCtx(ctx context.Context, timeoutSet bool, rf *runFlags,
 		return nil, err
 	}
 	eng := engine.New(o.reg, engine.Options{
-		Secrets:     secrets,
-		Concurrency: o.concurrency,
-		Timeout:     timeout,
-		Modules:     rf.modules,
-		Dialer:      transport.NewDialer(pool),
-		Log:         o.log,
+		Secrets:      secrets,
+		Concurrency:  o.concurrency,
+		Timeout:      timeout,
+		ForceTimeout: timeoutSet,
+		Modules:      rf.modules,
+		Dialer:       transport.NewDialer(pool),
+		Log:          o.log,
 	})
 	results := eng.Run(ctx, op, targets)
 	if results == nil {

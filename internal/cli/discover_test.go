@@ -228,3 +228,89 @@ discovery:
 		t.Errorf("--no-topology still ran them")
 	}
 }
+
+// TestDiscoverWithAccessProfile logs in to a new Linux neighbour with the
+// linux access profile (discover: true), writes it without repeating the
+// profile's login, and nav inventory show says where each value of the
+// seed came from.
+func TestDiscoverWithAccessProfile(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	t.Setenv("NAVIGATOR_STATE_DIR", t.TempDir())
+	dir := t.TempDir()
+	key := sshtest.NewKey(t)
+	web3 := linuxHost(t, key, "web-3", "10.0.0.12", "02:00:00:00:00:12", "")
+	web1 := linuxHost(t, key, "web-1", "10.0.0.10", "02:00:00:00:00:10", lldpNeighbor("web-3", "Debian GNU/Linux 13 Linux 6.12", web3.Host, "eth0", "Station"))
+	kh := filepath.Join(dir, "known_hosts")
+	line1 := strings.Replace(web1.KnownHostsLine(), "["+web1.Host+"]", "[localhost]", 1)
+	if err := os.WriteFile(kh, []byte(line1+"\n"+web3.KnownHostsLine()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.ToSlash(key.WriteFile(t, dir, "id"))
+	inv := filepath.Join(dir, "navigator.yaml")
+	body := fmt.Sprintf(`defaults:
+  transport: ssh
+  user: admin
+  ssh:
+    known_hosts: [%q]
+    connect_timeout: 2s
+    port: %d
+access:
+  linux:
+    match: {platform: linux}
+    discover: true
+    user: ops
+    credentials: "file:%s"
+targets:
+  - name: web-1
+    kind: host
+    platform: linux
+    address: localhost
+    port: %d
+`, kh, web3.Port, keyFile, web1.Port)
+	if err := os.WriteFile(inv, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, "inventory", "show", "-i", inv, "web-1", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vals []targetValue
+	if err := json.Unmarshal([]byte(out), &vals); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	from := map[string]string{}
+	for _, v := range vals {
+		from[v.Field] = fmt.Sprint(v.Value) + " <- " + v.From
+	}
+	if from["user"] != "ops <- access linux (platform linux)" || from["transport"] != "ssh <- defaults" || !strings.HasSuffix(from["port"], "<- target") {
+		t.Errorf("show = %v", from)
+	}
+	out, err = run(t, "inventory", "access", "-i", inv)
+	if err != nil || !strings.Contains(out, "platform linux") || !strings.Contains(out, "web-1") {
+		t.Errorf("inventory access: %v\n%s", err, out)
+	}
+
+	out, err = run(t, "discover", "-i", inv, "--scope", "127.0.0.0/8", "--write", "--yes")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "mapped with access linux") {
+		t.Errorf("output:\n%s", out)
+	}
+	b, _ := os.ReadFile(inv)
+	added := strings.SplitN(string(b), "- name: web-3", 2)
+	if len(added) != 2 {
+		t.Fatalf("web-3 not written:\n%s", b)
+	}
+	if strings.Contains(added[1], "user:") || strings.Contains(added[1], "\n    credentials:") || strings.Contains(added[1], "access:") ||
+		!strings.Contains(added[1], "# credentials: from access linux (platform linux)") {
+		t.Errorf("written entry repeats the profile:\n%s", added[1])
+	}
+	got, err := inventory.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := got.Targets[1]; w.User != "ops" || w.Credentials != "file:"+keyFile {
+		t.Errorf("web-3 resolves to %+v", w)
+	}
+}

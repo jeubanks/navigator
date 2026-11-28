@@ -315,7 +315,8 @@ sweep runs first and its hosts are crawl candidates like neighbours.
    - a device nav has a **module for** (RouterOS from the `MikroTik`
      platform or a RouterOS system description; Linux from a "Linux"
      system description that is not an access point or router) is mapped
-     with `discovery.credentials.<platform>` when that list exists, trying
+     with the access profiles with `discover: true` that match it, then
+     `discovery.credentials.<platform>` when that list exists, trying
      each entry in turn, and is otherwise a proposal;
    - **anything else** (Ruckus APs, printers) stays on the map only and is
      listed as "no module for".
@@ -631,16 +632,20 @@ discovery:
       ranges: [10.0.10.0/24, 10.0.20.0/24]      # swept first; auto = local subnets
       timing: cautious                          # cautious, balanced, aggressive
   credentials:            # tried in order for unknown devices during crawl
-    routeros: [keyring:mikrotik-ro]
+    routeros: [access:routeros, keyring:mikrotik-ro]
     linux: [agent, {user: ops, credentials: "file:~/.ssh/ops"}]
     snmp: [keyring:snmp-ro]   # v2c communities for the sweep probe and SNMP mapping
   ignore:
     - 10.0.10.250         # a printer that hates port scans
 ```
 
-A `credentials` entry is a credential reference, or a mapping with `user`,
-`credentials` and `transport`; user and transport default to the
-inventory `defaults`.
+A `credentials` entry is a credential reference, `access:<name>` for an
+access profile, or a mapping with `user`, `credentials` and `transport`;
+what an entry leaves out comes from the access profiles that match the
+device, then the inventory `defaults`. Access profiles with
+`discover: true` (see the access profiles section of
+[design.md](design.md)) are tried before these entries, so a site that
+sets its logins once in `access:` needs no `discovery.credentials`.
 
 ## Snapshots and history
 

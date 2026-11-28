@@ -101,7 +101,8 @@ func (f *fakeBackend) Modules(t inventory.Target) []string {
 
 var testTargets = []inventory.Target{
 	{Name: "web-1", Kind: inventory.KindHost, Platform: "linux", Address: "10.0.0.11", Transport: "ssh",
-		Groups: []string{"lab", "web"}, Labels: map[string]string{"site": "dc1", "role": "web"}, Vars: map[string]any{"sudo": true}},
+		Groups: []string{"lab", "web"}, Labels: map[string]string{"site": "dc1", "role": "web"}, Vars: map[string]any{"sudo": true},
+		User: "ops", Origins: map[string]string{"user": "access linux (platform linux)", "transport": "defaults"}},
 	{Name: "web-2", Kind: inventory.KindHost, Platform: "linux", Address: "10.0.0.12", Transport: "ssh",
 		Groups: []string{"web"}, Labels: map[string]string{"site": "dc2"}},
 	{Name: "sw-down", Kind: inventory.KindSwitch, Platform: "routeros", Address: "10.0.0.2", Transport: "ssh",
@@ -154,7 +155,7 @@ func TestInventoryViewAndFilter(t *testing.T) {
 	m := newModel(&fakeBackend{})
 	v := m.View()
 	for _, want := range []string{"1 Inventory", "lab.yaml · 3 targets", "web-1", "web-2", "sw-down",
-		"10.0.0.11", "role=web, site=dc1", "sudo: true", "linux (collect, check, map)", "cli: nav inventory list -t web-1 -i lab.yaml"} {
+		"10.0.0.11", "role=web, site=dc1", "sudo: true", "ops  ← access linux (platform linux)", "ssh  ← defaults", "linux (collect, check, map)", "cli: nav inventory list -t web-1 -i lab.yaml"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("inventory view lacks %q:\n%s", want, v)
 		}

@@ -213,10 +213,17 @@ func (p *sweepPlan) gatewayText() string {
 	return ""
 }
 
-// snmpRefs are the communities the sweep may try: --snmp, then
+// snmpRefs are the communities the sweep may try: --snmp, the v1/v2c
+// access profiles for snmp with discover: true, then
 // discovery.credentials.snmp.
 func snmpRefs(flag []string, inv *inventory.Inventory) []string {
 	out := slices.Clone(flag)
+	refs, _ := inv.SNMPDiscoverRefs()
+	for _, r := range refs {
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
 	for _, l := range inv.Discovery.Credentials["snmp"] {
 		if l.Credentials != "" && !slices.Contains(out, l.Credentials) {
 			out = append(out, l.Credentials)

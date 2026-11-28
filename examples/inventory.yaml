@@ -14,9 +14,109 @@ defaults:
   transport: ssh
   user: admin
   timeout: 30s
+  # credentials: agent               # never applied to snmp targets
+  # become_credentials: password     # sudo: password, keyring:<name> or ssh
   ssh:
     known_hosts: [~/.ssh/known_hosts]
     connect_timeout: 10s
+    # port: 22
+    # keepalive: 30s
+    # max_sessions: 8
+
+# Access profiles: how nav reaches each type of device, set once and
+# applied to every target the match selects. For every value, highest
+# first: the target's own field, profiles the target names in access:,
+# profiles matched by group or label, by platform, by kind, then defaults.
+# nav inventory show <target> prints where each value came from, and
+# nav inventory access lists the profiles and their targets.
+#
+# Every profile option, with what it does:
+#   <name>:
+#     match:                         # every condition set must hold; none = only by name
+#       kind: [host]                 # host, switch, cluster
+#       platform: [linux]            # linux, routeros, snmp, ios, kubernetes...
+#       groups: [lab]                # any of these
+#       labels: {site: dc1}          # all of these
+#     discover: false                # true: nav discover may log in to new devices with it
+#     transport: ssh                 # set = the profile applies only to targets with this transport
+#     port: 22
+#     user: admin
+#     credentials: keyring:<name>    # a reference, never the secret; over snmp the community / v3 auth password
+#     become_credentials: password   # sudo: password, keyring:<name>, env:<VAR> or ssh
+#     timeout: 30s                   # whole run per target; --timeout wins
+#     kubeconfig: ~/.kube/config
+#     context: prod
+#     vars: {}                       # module settings, merged key by key under the target's vars
+#
+# SNMP targets take user, port and credentials only from profiles with
+# transport: snmp, never from defaults or other profiles.
+access:
+  linux:
+    match: {platform: linux}
+    credentials: file:~/.ssh/navigator_ed25519
+    vars:
+      # Read firewall rules, socket owners and (for nav map) lldpctl with
+      # "sudo -n" (needs passwordless sudo for firewall-cmd/ufw/nft, ss
+      # and lldpctl).
+      sudo: true
+
+  # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
+  # SSH password login for a user once that user has a key, unless
+  # /ip ssh always-allow-password-login=yes is set.
+  routeros:
+    match: {platform: routeros}
+    transport: ssh
+    user: nav-ro
+    credentials: file:~/.ssh/navigator_ed25519
+    discover: true                   # nav discover logs in to new RouterOS devices with it
+
+  # RouterOS v7 over the REST API (HTTPS, www-ssl enabled on the switch),
+  # for targets that say transport: api. RouterOS certificates are usually
+  # self-signed: trust a CA with tls_ca_file, or pin one target's
+  # certificate with tls_fingerprint on the target.
+  routeros-api:
+    match: {platform: routeros}
+    transport: api
+    user: nav-ro
+    credentials: keyring:sw-core
+    vars:
+      tls_ca_file: ~/.config/navigator/site-ca.pem
+      # rest_scheme: https           # https or http
+      # tls_insecure: false
+
+  # Any vendor over SNMP v2c: store the community with nav keyring set sw-snmp.
+  snmp:
+    match: {platform: snmp}
+    transport: snmp
+    credentials: keyring:sw-snmp
+    discover: true                   # also the sweep's sysDescr probe community
+    vars:
+      snmp_version: 2c
+      # snmp_timeout: 5s
+      # snmp_retries: 2
+
+  # SNMPv3 authPriv (SHA-256 / AES) for the distribution switches, which
+  # nav has a vendor module for: transport snmp sends them to the snmp
+  # module. The privacy password is its own reference.
+  snmpv3-dist:
+    match: {groups: [dist]}
+    transport: snmp
+    credentials: keyring:snmpv3-auth
+    vars:
+      snmp_version: 3
+      snmp_user: nav-ro
+      snmp_auth_protocol: sha256
+      snmp_priv_protocol: aes
+      snmp_priv_credentials: keyring:snmpv3-priv
+
+  switches:
+    match: {kind: switch}
+    timeout: 60s
+
+  # Only for targets that name it: access: [breakglass].
+  # breakglass:
+  #   user: root
+  #   credentials: password
 
 targets:
   - name: localhost
@@ -26,40 +126,33 @@ targets:
     groups: [lab]
     labels: {site: home, role: workstation}
 
+  # Login, sudo and vars from the linux profile; one var of its own.
   - name: web-1
     kind: host
     platform: linux
     address: 10.0.10.11
     groups: [web, lab]
     labels: {site: dc1, role: web}
-    credentials: file:~/.ssh/navigator_ed25519
     vars:
       mem_warn_pct: 15
       fs_warn_pct: 80
-      # Read firewall rules, socket owners and (for nav map) lldpctl with
-      # "sudo -n" (needs passwordless sudo for firewall-cmd/ufw/nft, ss
-      # and lldpctl).
-      sudo: true
 
+  # One-off: password from the keyring instead of the profile's key, and
+  # sudo wants a password: reuse the login password.
   - name: lab-1
     kind: host
     platform: linux
     address: 10.0.10.12
     credentials: keyring:lab-1
-    # sudo wants a password here: reuse the login password from the keyring.
     become_credentials: ssh
     groups: [lab]
 
-  # RouterOS v7 over the REST API (HTTPS, www-ssl enabled on the switch).
-  # RouterOS certificates are usually self-signed: pin the certificate's
-  # SHA-256 with tls_fingerprint, or trust a CA with tls_ca_file.
+  # REST (routeros-api) with its certificate pinned.
   - name: sw-core-1
     kind: switch
     platform: routeros
     address: 10.0.0.2
     transport: api
-    user: nav-ro
-    credentials: keyring:sw-core
     groups: [core]
     labels: {site: dc1, role: core}
     vars:
@@ -71,52 +164,32 @@ targets:
     platform: routeros
     address: 10.0.0.11
     transport: api
-    user: nav-ro
     credentials: env:ROUTEROS_PASSWORD
     groups: [leaf]
     labels: {site: dc1, role: leaf}
-    vars:
-      tls_ca_file: ~/.config/navigator/site-ca.pem
 
-  # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
-  # SSH password login for a user once that user has a key, unless
-  # /ip ssh always-allow-password-login=yes is set.
+  # Everything from the routeros profile (SSH, the default transport).
   - name: sw-leaf-2
     kind: switch
     platform: routeros
     address: 10.0.0.12
-    user: nav-ro
-    credentials: file:~/.ssh/navigator_ed25519
     groups: [leaf]
     labels: {site: dc1, role: leaf}
 
-  # Any vendor over SNMP v2c. SNMP targets never take credentials or a
-  # user from defaults: store the community with nav keyring set sw-snmp.
   - name: sw-access-1
     kind: switch
     platform: snmp
     address: 10.0.0.21
-    credentials: keyring:sw-snmp
     groups: [access]
     labels: {site: dc1, role: access}
 
-  # SNMPv3 authPriv (SHA-256 / AES) on a vendor nav has a module for: the
-  # snmp transport sends it to the snmp module instead. The privacy
-  # password is its own reference.
   - name: sw-dist-1
     kind: switch
     platform: ios
     transport: snmp
     address: 10.0.0.31
-    credentials: keyring:snmpv3-auth
     groups: [dist]
     labels: {site: dc1, role: distribution}
-    vars:
-      snmp_version: 3
-      snmp_user: nav-ro
-      snmp_auth_protocol: sha256
-      snmp_priv_protocol: aes
-      snmp_priv_credentials: keyring:snmpv3-priv
 
   - name: k8s-prod
     kind: cluster
@@ -140,15 +213,17 @@ discovery:
       depth: 2                        # neighbour hops (default 3)
       ranges: [10.0.10.0/24, 10.0.20.1-50]   # swept first; auto = this machine's subnets
       timing: cautious                # cautious, balanced (default) or aggressive
-  # Tried in order on a neighbour that is not in the inventory. Without an
-  # entry for its platform nav never logs in to it; it is only proposed.
-  # A bare string is a credential reference; user and transport default to
-  # defaults above.
+  # Tried in order on a neighbour that is not in the inventory, after the
+  # access profiles with discover: true that match it. Without either nav
+  # never logs in to it; it is only proposed. A bare string is a credential
+  # reference, access:<name> a profile; what an entry leaves out comes from
+  # the profiles that match the device, then defaults.
   credentials:
     routeros: [keyring:mikrotik-ro, {user: nav-ro, credentials: "file:~/.ssh/navigator_ed25519"}]
-    linux: [agent]
+    linux: [access:linux, agent]
     # SNMP v2c communities: the sweep's sysDescr probe, then mapping
-    # switches and routers that answered (never sent without this list or --snmp).
+    # switches and routers that answered (never sent without this list,
+    # a discover: true snmp profile or --snmp).
     snmp: [keyring:snmp-ro]
   ignore:                             # never contacted or proposed
     - 10.0.0.250

@@ -113,6 +113,23 @@ targets never inherit credentials from `defaults`:
                                         # snmp_priv_protocol, snmp_priv_credentials
 ```
 
+Logins shared by a device type go in access profiles once, not on every
+target. A target's own fields win, then profiles it names in `access:`,
+then profiles matched by group or label, by platform, by kind, and last
+`defaults`; `nav inventory show <target>` prints where each value came
+from, and `nav inventory access` lists the profiles:
+
+```yaml
+access:
+  linux:   {match: {platform: linux}, user: ops, become_credentials: keyring:ops-sudo}
+  routeros: {match: {platform: routeros}, transport: ssh, user: nav-ro, credentials: "file:~/.ssh/nav", discover: true}
+  snmp-ro: {match: {platform: snmp}, transport: snmp, credentials: keyring:snmp-ro}
+```
+
+`discover: true` lets `nav discover` log in to new devices with that
+profile, and `--write` then adds them without repeating it. SNMP targets
+only take logins from profiles with `transport: snmp`.
+
 Root-only facts (firewall rules, socket owners, and `lldpctl` for `nav map`) use sudo when a target sets
 `vars.sudo: true` (passwordless sudo) or `become_credentials`: `password`,
 `keyring:<name>`, or `ssh` to reuse the login password. `-K/--ask-become-pass`

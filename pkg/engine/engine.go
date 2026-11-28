@@ -34,8 +34,11 @@ const (
 type Options struct {
 	Concurrency int           // max targets in flight; default 8
 	Timeout     time.Duration // per target; default 30s
-	Modules     []string      // restrict to these module names; empty = all
-	Dialer      transport.Dialer
+	// ForceTimeout makes Timeout win over a target's own timeout (the
+	// --timeout flag).
+	ForceTimeout bool
+	Modules      []string // restrict to these module names; empty = all
+	Dialer       transport.Dialer
 	// Secrets resolves credential references for transports other than
 	// SSH (SNMP). Nil reads the OS keyring and environment, with no prompt.
 	Secrets *transport.Secrets
@@ -117,7 +120,11 @@ func (e *Engine) Run(ctx context.Context, op Operation, targets []inventory.Targ
 }
 
 func (e *Engine) runTarget(ctx context.Context, op Operation, t inventory.Target) []Result {
-	ctx, cancel := context.WithTimeout(ctx, e.opts.Timeout)
+	timeout := e.opts.Timeout
+	if t.Timeout > 0 && !e.opts.ForceTimeout {
+		timeout = t.Timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	mods := e.modulesFor(t)

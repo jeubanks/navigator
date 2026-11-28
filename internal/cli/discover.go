@@ -364,7 +364,7 @@ func (o *options) runDiscover(cmd *cobra.Command, df *discoverFlags) error {
 				so.Timing = df.sweep.timing
 			}
 		}
-		n, created, err := o.writeProposals(cmd, df, rep.Proposals, so)
+		n, created, err := o.writeProposals(cmd, df, inv, rep.Proposals, so)
 		if err != nil {
 			return err
 		}
@@ -388,6 +388,8 @@ func (o *options) tryLogins(cmd *cobra.Command, df *discoverFlags, inv *inventor
 	for li := 0; len(left) > 0; li++ {
 		var batch []inventory.Target
 		var rest []discovery.Next
+		entries := map[string]inventory.Target{}
+		used := map[string]inventory.Target{}
 		for _, n := range left {
 			if li >= len(n.Logins) {
 				bad = append(bad, discovery.Proposal{Target: n.Target, Candidate: *n.Candidate,
@@ -395,11 +397,23 @@ func (o *options) tryLogins(cmd *cobra.Command, df *discoverFlags, inv *inventor
 				continue
 			}
 			rest = append(rest, n)
-			batch = append(batch, withLogin(n.Target, n.Logins[li], inv.Defaults))
+			entry, use, err := withLogin(inv, n.Target, n.Logins[li])
+			if err != nil {
+				lastErr[n.Target.Name] = err.Error()
+				continue
+			}
+			if use.Transport == "" {
+				use.Transport = "ssh"
+			}
+			entries[n.Target.Name], used[n.Target.Name] = entry, use
+			batch = append(batch, use)
 		}
 		left = rest
 		if len(batch) == 0 {
-			break
+			if len(left) == 0 {
+				break
+			}
+			continue
 		}
 		results, err := o.execute(cmd, &df.run, inv, batch, engine.OpMap)
 		if err != nil {
@@ -420,12 +434,12 @@ func (o *options) tryLogins(cmd *cobra.Command, df *discoverFlags, inv *inventor
 			}
 		}
 		var still []discovery.Next
-		for i, n := range left {
+		for _, n := range left {
 			if got := done[n.Target.Name]; got != nil {
 				obs = append(obs, got)
-				t := batch[i]
-				t.Labels = n.Target.Labels
-				ok = append(ok, discovery.Proposal{Target: t, Candidate: *n.Candidate, Mapped: true})
+				t, entry := used[n.Target.Name], entries[n.Target.Name]
+				t.Labels, entry.Labels = n.Target.Labels, n.Target.Labels
+				ok = append(ok, discovery.Proposal{Target: t, Candidate: *n.Candidate, Mapped: true, Login: n.Logins[li].String(), Entry: &entry})
 				continue
 			}
 			if _, seen := lastErr[n.Target.Name]; !seen {
@@ -438,19 +452,25 @@ func (o *options) tryLogins(cmd *cobra.Command, df *discoverFlags, inv *inventor
 	return ok, bad, obs
 }
 
-// withLogin fills a proposed target's login from a discovery credential
-// and the inventory defaults.
-func withLogin(t inventory.Target, l inventory.Login, d inventory.Defaults) inventory.Target {
-	t.Credentials = l.Credentials
-	if l.Transport == "snmp" || t.Platform == "snmp" {
-		// SNMP takes nothing from defaults: an SSH user or password must
-		// never go out as a community.
-		t.Transport, t.User, t.Port = "snmp", l.User, 0
-		return t
+// withLogin returns a proposed target with a discovery login: the
+// target as written (only what profiles and defaults do not supply), and
+// as nav uses it.
+func withLogin(inv *inventory.Inventory, t inventory.Target, l inventory.Login) (entry, use inventory.Target, err error) {
+	if l.Access != "" {
+		t.Access = []string{l.Access}
+	} else {
+		t.Credentials, t.User = l.Credentials, l.User
+		t.Transport = l.Transport
 	}
-	t.Transport = first(l.Transport, first(d.Transport, "ssh"))
-	t.User = first(l.User, d.User)
-	return t
+	if l.Transport == "snmp" || t.Platform == "snmp" {
+		// The sweep's SSH port is not the SNMP port.
+		t.Transport, t.Port = "snmp", 0
+	}
+	use, err = inv.Resolve(t)
+	if err != nil {
+		return t, t, err
+	}
+	return inv.Minimize(t), use, nil
 }
 
 // union joins two scopes, keeping order and dropping repeats.
@@ -462,13 +482,6 @@ func union(a, b discovery.Scope) discovery.Scope {
 		}
 	}
 	return out
-}
-
-func first(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (o *options) printDiscover(cmd *cobra.Command, rep *discoverReport) error {
@@ -538,7 +551,7 @@ func (o *options) printDiscover(cmd *cobra.Command, rep *discoverReport) error {
 	_, _ = fmt.Fprintln(w)
 	rows := make([][]string, 0, len(rep.Proposals))
 	for _, p := range rep.Proposals {
-		status := "mapped with " + p.Target.Credentials
+		status := "mapped with " + p.Login
 		if !p.Mapped {
 			status = p.Reason
 		}
@@ -579,7 +592,7 @@ func (o *options) inventoryFile() string {
 // file, after showing them and asking unless --yes. With starter set there
 // is no inventory file yet: a new one is written from inventory.Starter.
 // It returns how many targets it added and the file it created, if any.
-func (o *options) writeProposals(cmd *cobra.Command, df *discoverFlags, props []discovery.Proposal, starter *inventory.StarterOptions) (int, string, error) {
+func (o *options) writeProposals(cmd *cobra.Command, df *discoverFlags, inv *inventory.Inventory, props []discovery.Proposal, starter *inventory.StarterOptions) (int, string, error) {
 	var add []inventory.Target
 	var comments [][]string
 	for _, p := range props {
@@ -596,7 +609,15 @@ func (o *options) writeProposals(cmd *cobra.Command, df *discoverFlags, props []
 		if p.Candidate.Guess != "" {
 			cs = append(cs, "Sweep: "+p.Candidate.Guess)
 		}
-		add = append(add, p.Target)
+		e := p.Target
+		if p.Entry != nil {
+			e = *p.Entry
+		}
+		// The written entry says which profile supplies its login.
+		if r, err := inv.Resolve(e); err == nil {
+			e.Origins = r.Origins
+		}
+		add = append(add, e)
 		comments = append(comments, cs)
 	}
 	if len(add) == 0 && starter == nil {
