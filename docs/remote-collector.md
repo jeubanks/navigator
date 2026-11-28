@@ -1,0 +1,797 @@
+# Container analysis and the remote collector
+
+Status: design, not implemented. Nothing here changes how nav works today.
+
+Navigator stays agentless. SSH plus the commands a stock Linux host ships
+remains the default way to read a host, and nothing is ever installed on a
+target. This document adds three ways to see deeper, mostly so that nav can
+analyse containers properly:
+
+1. **Runtime APIs over the SSH connection.** Docker, Podman and (through
+   CRI) containerd and CRI-O answer structured JSON on a unix socket. nav
+   forwards that socket over the SSH connection it already has and reads
+   it with GET requests only.
+2. **A push-and-run collector.** nav copies a small static Linux binary to
+   the target over SSH, runs it once, reads one JSON document back, and the
+   binary deletes itself. It can read things no API or stock command gives
+   cleanly, such as the interfaces, routes and MTUs inside every
+   container's network namespace.
+3. **Kubernetes through its API**, when the deferred Kubernetes phase
+   starts. The collector then also works on cluster nodes.
+
+The hard part of option 2 is that nav runs on Mac and Windows laptops
+(darwin/arm64, windows/amd64...) while targets are Linux on amd64, arm64 or
+32-bit ARM. nav therefore has to carry or fetch a collector build for the
+target's platform, prove it is the one we built, and run it without
+leaving anything behind. Most of this document is about that.
+
+## Contents
+
+- [Goals and non-goals](#goals-and-non-goals)
+- [Choosing a path](#choosing-a-path)
+- [Runtime APIs over SSH](#runtime-apis-over-ssh)
+- [The collector](#the-collector)
+  - [Detecting the target platform](#detecting-the-target-platform)
+  - [Builds and size](#builds-and-size)
+  - [Shipping builds: embed, cache, download](#shipping-builds-embed-cache-download)
+  - [Versions and protocol](#versions-and-protocol)
+  - [Integrity](#integrity)
+  - [Running it on the target](#running-it-on-the-target)
+  - [sudo](#sudo)
+  - [Safety limits](#safety-limits)
+  - [Cleanup](#cleanup)
+- [Policy and configuration](#policy-and-configuration)
+- [Fitting the module model](#fitting-the-module-model)
+- [Container data model](#container-data-model)
+- [Container checks](#container-checks)
+- [Kubernetes](#kubernetes)
+- [Testing](#testing)
+- [Security review notes](#security-review-notes)
+- [Rejected options](#rejected-options)
+- [Phased implementation plan](#phased-implementation-plan)
+- [Open questions for John](#open-questions-for-john)
+
+## Goals and non-goals
+
+Goals:
+
+- Inventory every container on a Linux host (Docker, Podman rootful and
+  rootless, containerd, CRI-O): state, health, restarts, OOM kills, image
+  and its age, limits, mounts, published ports, networks.
+- See container networking from inside: each network namespace's
+  interfaces, addresses, MTUs, routes and DNS, joined with the host's
+  bridges and, through the saved map, the switch port the host uplinks to.
+- Work from macOS, Windows and Linux controllers alike.
+- Work at air-gapped sites with no internet on the controller or targets.
+- Be safe to run against production hosts: read-only, bounded in CPU,
+  memory and time, and nothing left behind on success or failure.
+- Let a project forbid the collector outright, because some customers will.
+
+Non-goals:
+
+- A resident agent or daemon. The collector lives for one run.
+- Any write to a container, runtime or host. No `exec`, no `attach`, no
+  restarts. Configuration changes stay in the future plan/apply phase.
+- Running the collector inside containers or pods. It reads them from the
+  host side.
+- Vulnerability scanning on the target. nav exposes image digests so an
+  external scanner can be plugged in (see `container.image-cves`).
+
+## Choosing a path
+
+For each piece of data a module needs, nav tries the cheapest path that
+the target and the policy allow, and records why it fell back, the same
+way the Linux module records `unavailable` sections today.
+
+```
+runtime socket over SSH  ->  collector (if allowed)  ->  plain SSH commands  ->  unavailable
+```
+
+Not everything needs the collector. Plain SSH with `sudo`, `nsenter` and
+the runtime CLIs can read a lot, and that path must keep working when the
+collector is off:
+
+| Data | Socket | Collector | Plain SSH fallback |
+|------|--------|-----------|--------------------|
+| Containers, state, health, restart count, `OOMKilled` | yes | yes (through the socket, locally) | `docker`/`podman inspect`, `crictl inspect -o json` |
+| Networks, published ports, mounts, limits | yes | yes | same CLIs |
+| Image creation time, digest, size | yes | yes | `docker image inspect` |
+| Disk use per image/volume/container (`system df`) | yes | yes | `docker system df -v --format json` |
+| Interfaces, MTU, addresses, routes in each container netns | no | yes, `setns` | `sudo nsenter -t <pid> -n ip -j addr` per container, if `nsenter` exists |
+| cgroup `memory.events` (OOM kill counts), PSI pressure, pids | no | yes | `cat /sys/fs/cgroup/...` per container |
+| Container `resolv.conf`, `/etc/hosts` | no | yes, via `/proc/<pid>/root` | `sudo cat /proc/<pid>/root/etc/resolv.conf` |
+| Hosts with no runtime CLI, minimal images, BusyBox | partial | yes | little |
+
+The collector's value is therefore less "data nothing else can get" and
+more: one round trip for hundreds of containers instead of several commands
+each, no dependency on which tools a distro ships (`nsenter`, `jq`, `curl`,
+`ip -j` on old iproute2), and one parser instead of a parser per tool
+version. On a host with 300 containers the per-container `nsenter` path is
+about 900 SSH sessions; the collector is one.
+
+## Runtime APIs over SSH
+
+`golang.org/x/crypto/ssh` implements `direct-streamlocal@openssh.com`, so
+`client.DialContext(ctx, "unix", "/var/run/docker.sock")` returns a
+`net.Conn` to the remote socket over the existing pooled connection. nav
+runs an `http.Client` over that connection. Nothing runs on the target and
+no port is opened.
+
+Sockets nav looks for, in order (`containers.sockets` overrides):
+
+| Runtime | Socket |
+|---------|--------|
+| Docker | `/var/run/docker.sock`, `/run/docker.sock`, `$DOCKER_HOST` if `unix://` |
+| Podman rootful | `/run/podman/podman.sock` (Docker-compatible API plus libpod API) |
+| Podman rootless | `/run/user/<uid>/podman/podman.sock`, for the login user |
+| containerd, CRI-O | CRI gRPC on `/run/containerd/containerd.sock`, `/var/run/crio/crio.sock` |
+
+Rules and limits:
+
+- **GET only, allow-listed paths.** The API client has a fixed list of
+  read endpoints (`/version`, `/info`, `/containers/json`,
+  `/containers/{id}/json`, `/networks`, `/networks/{id}`, `/images/json`,
+  `/images/{id}/json`, `/volumes`, `/system/df`, and their libpod
+  equivalents). Any other method or path is refused in code before a byte
+  is sent. It never calls `exec`, `attach`, `archive`, `export`, `logs` or
+  any POST/DELETE. Even `stats` is left out at first (it streams).
+- **Permissions.** The forwarded socket is opened as the SSH login user.
+  Docker's socket is `root:docker 0660`, so this works only for users in
+  the `docker` group (which is already root-equivalent; see the security
+  notes). On permission denied with `become_credentials` set, nav falls
+  back to the collector as root or `sudo docker inspect`. SSH forwarding
+  cannot itself run as root.
+- **sshd settings.** `AllowStreamLocalForwarding` defaults to yes, but
+  hardened hosts often set it (or `DisableForwarding`) to no. The channel
+  open then fails with "administratively prohibited", and nav falls back
+  without retrying.
+- **Never start anything.** A rootless Podman socket exists only while
+  `podman.socket` is active. nav does not start it; it uses the `podman`
+  CLI instead.
+- **CRI.** containerd and CRI-O speak gRPC. A gRPC client would add several
+  MB to nav, so phase C1 reads them with `crictl ... -o json` over SSH, and
+  the collector speaks a minimal CRI client later (C5) if crictl is too
+  often missing. Docker's own containerd namespace (`moby`) is covered by
+  the Docker API.
+- **Size caps.** Every response is read through a limit (default 64 MiB)
+  and decoded strictly.
+
+## The collector
+
+`nav-collector` is a separate main package, `cmd/nav-collector`, built for
+Linux only with `CGO_ENABLED=0`, so it is one static file with no libc
+dependency and runs on glibc, musl and BusyBox systems alike. Its logic
+lives in a library (`pkg/collector/agent`) that nav also links, so when
+nav itself runs on a Linux host with the `local` transport it runs the
+same code in-process instead of pushing anything.
+
+What it does, and nothing else:
+
+- reads `/proc`, `/sys` and cgroup files;
+- makes netlink dumps (links, addresses, routes, neighbours) with the
+  standard library's `syscall.NetlinkRIB`;
+- enters network namespaces with `setns(CLONE_NEWNET)` on a locked OS
+  thread to repeat those dumps per container (needs root);
+- talks to local runtime sockets with GET requests, same allow-list as
+  above;
+- writes one JSON document to stdout and logs to stderr.
+
+It opens no TCP or UDP sockets, executes no other programs, and writes
+nowhere but its own temporary directory, which it removes. Those three
+rules are part of the review checklist for every collector change, and a
+test greps the package for `exec.Command`, `net.Dial("tcp"` and file
+writes outside the temp directory.
+
+### Detecting the target platform
+
+nav already runs `uname` as part of Linux collection. Before a push it
+runs one probe, cached per target for the run:
+
+```sh
+uname -sm; getconf LONG_BIT 2>/dev/null; cat /proc/sys/kernel/osrelease
+```
+
+| `uname -m` | Build | Notes |
+|------------|-------|-------|
+| `x86_64` | linux/amd64 | GOAMD64=v1, so it runs on any x86-64 CPU |
+| `aarch64`, `arm64` | linux/arm64 | Also used on Raspberry Pi OS 32-bit userland on a 64-bit kernel: a static binary needs only the kernel |
+| `armv7l`, `armv6l`, `armv8l` | linux/arm GOARM=6 | One 32-bit ARM build: GOARM=6 code runs on v7 and v8 in 32-bit mode |
+| `i686`, `i386` | linux/386 | |
+| `riscv64`, `ppc64le`, `s390x` | same name | Collector pack only (see below) |
+| anything else, or not Linux | none | Fall back to plain SSH and say why |
+
+The kernel must be 3.2 or newer for current Go. Older kernels (RHEL 6)
+fall back to plain SSH. Page size (4K, 16K, 64K on some arm64 and ppc64le)
+needs nothing special from Go.
+
+### Builds and size
+
+A spike (in the session scratchpad, not committed) built a stdlib-only
+program with the same ingredients as the collector: netlink dump, `setns`,
+JSON encoding and a unix-socket client. Stripped (`-trimpath -ldflags="-s
+-w"`), Go 1.27:
+
+With `net/http` for the socket client:
+
+| Build | Raw | gzip -9 | xz -9e | zstd -19 |
+|-------|-----|---------|--------|----------|
+| amd64 | 6.66 MB | 2.80 MB | 2.22 MB | 2.41 MB |
+| arm64 | 6.16 MB | 2.52 MB | 1.89 MB | 2.14 MB |
+| arm (v6) | 6.62 MB | 2.73 MB | 2.00 MB | 2.27 MB |
+| 386 | 6.50 MB | 2.76 MB | 2.16 MB | 2.36 MB |
+| riscv64 | 5.90 MB | 2.64 MB | 2.08 MB | 2.29 MB |
+| ppc64le | 6.55 MB | 2.56 MB | 1.90 MB | 2.15 MB |
+| s390x | 6.82 MB | 2.71 MB | 2.03 MB | 2.27 MB |
+
+Without `net/http` (a hand-written HTTP/1.0 GET, which is all the
+allow-list needs):
+
+| Build | Raw | gzip -9 | xz -9e | zstd -19 |
+|-------|-----|---------|--------|----------|
+| amd64 | 3.15 MB | 1.35 MB | 1.10 MB | 1.18 MB |
+| arm64 | 3.01 MB | 1.22 MB | 0.93 MB | 1.05 MB |
+| arm (v6) | 3.08 MB | 1.27 MB | 0.95 MB | 1.08 MB |
+
+For comparison, `nav` itself is 14.8 MB stripped (darwin/arm64).
+
+Decisions from this:
+
+- **No `net/http` in the collector.** It halves the binary. The collector
+  needs only GET with `Connection: close` and a bounded body; chunked
+  responses are avoided by sending HTTP/1.0. nav keeps using `net/http`
+  for the forwarded socket, since it is linked into nav anyway.
+- **gzip, not xz or zstd.** gzip is in the standard library (no new
+  dependency in nav), decompresses in milliseconds, and `gzip -dc` exists
+  on nearly every target, including BusyBox, so nav can send the
+  compressed bytes and save bandwidth. xz would save another 20% but adds a
+  dependency and is often missing on minimal targets.
+- Expect the real collector to grow to about 4 MB raw and 1.6 to 1.8 MB
+  gzipped per build as tasks are added. Phase C2 adds a CI check that
+  fails if a build passes 2.5 MB gzipped.
+
+### Shipping builds: embed, cache, download
+
+| Option | nav size | Works air-gapped | Covers | Cost |
+|--------|----------|------------------|--------|------|
+| A. Embed every build | +11 to 13 MB | yes | everything | nav nearly doubles; most users never see s390x |
+| B. Embed amd64, arm64, arm (v6) | +about 5 MB | yes | nearly every real target | rare platforms need a pack |
+| C. Download from GitHub releases on demand | +0 | no | everything | controller needs internet; first run slower; must verify signatures |
+| D. Local cache directory, filled by import or download | +0 | yes, with import | whatever was imported | an extra step for users |
+
+**Recommendation: B plus D, with C as an explicit command.**
+
+- Release builds of nav embed gzipped amd64, arm64 and arm (v6)
+  collectors with `//go:embed`, behind a build tag `embedcollector` so a
+  plain `go build ./cmd/nav` or `go install` still compiles (it just has no
+  embedded collectors and says so when a push is needed). `make build`
+  builds the collectors first and sets the tag, so dev builds have them.
+- Each release also publishes `nav-collectors_<version>.tar.gz`, a
+  **collector pack** with every Linux build (amd64, arm64, arm, 386,
+  riscv64, ppc64le, s390x), a manifest and its signature.
+- The cache lives at `os.UserCacheDir()/navigator/collectors/<version>/`
+  (`~/Library/Caches` on macOS, `%LocalAppData%` on Windows,
+  `$XDG_CACHE_HOME` on Linux), so it is right on every controller OS.
+  `nav collector import <pack>` verifies and unpacks a pack there; this is
+  the air-gapped path (copy the pack on a USB stick with nav itself).
+- `nav collector fetch [--arch ...]` downloads the pack for nav's own
+  version from the GitHub release into the cache. nav never downloads on
+  its own in the middle of a run unless `collector.download: true`, because
+  an unexpected outbound connection from a consultant's laptop on a
+  customer network is a surprise nobody wants.
+- `nav collector list` shows which builds are embedded and cached, with
+  their hashes; `nav collector verify` re-checks the cache.
+
+Lookup order for a target's build: `--collector-dir` (dev override, warns),
+embedded, cache, download (only if allowed), else fall back to plain SSH.
+
+### Versions and protocol
+
+- **Exact build pinning.** A nav release only ever runs the collector built
+  from the same commit. Embedded builds are by construction; cached and
+  downloaded ones must match nav's version and the hashes in a manifest
+  signed for that version. Since the collector is pushed fresh every run
+  there is never an old collector lying on a target to be compatible with.
+- **Protocol version anyway.** Request and response carry
+  `"proto": "nav.collector/v1"`. A major bump is a breaking change; minor
+  additions are new task kinds and new optional fields, which the
+  collector lists in `capabilities`. This keeps `--collector-dir` dev
+  builds, fixtures and the in-process path honest, and gives a clear error
+  instead of garbage if anything is mismatched.
+- **Request** (stdin):
+
+```json
+{
+  "proto": "nav.collector/v1",
+  "nav_version": "0.9.0",
+  "deadline": "2026-11-28T21:05:00Z",
+  "limits": {"max_rss_mb": 256, "max_output_mb": 32, "procs": 1, "workers": 4},
+  "redact_env": true,
+  "tasks": [
+    {"id": "rt", "kind": "runtime.inventory", "args": {"runtimes": ["docker", "podman"]}},
+    {"id": "ns", "kind": "netns.scan", "args": {"pids": "containers"}},
+    {"id": "cg", "kind": "cgroup.stats", "args": {"scope": "containers"}}
+  ]
+}
+```
+
+- **Response** (stdout, one document):
+
+```json
+{
+  "proto": "nav.collector/v1",
+  "collector": {"version": "0.9.0", "commit": "24a1075", "goarch": "amd64"},
+  "capabilities": ["runtime.inventory", "netns.scan", "cgroup.stats"],
+  "euid": 0,
+  "results": [
+    {"id": "rt", "ok": true, "duration_ms": 41, "data": {}},
+    {"id": "ns", "ok": false, "error": "setns: operation not permitted (needs root)"}
+  ],
+  "truncated": false
+}
+```
+
+  Task failures are per task, like Linux sections today. Exit code 0 means
+  the document is complete; 2 means it was cut short by a limit
+  (`truncated: true`); anything else means nav treats the whole run as
+  failed and falls back.
+
+### Integrity
+
+What nav sends must be exactly what we built, and what runs must be what
+nav sent.
+
+- **Embedded builds** are trusted because they are inside the nav binary,
+  whose own integrity comes from the release `checksums.txt`. nav also
+  embeds a manifest of their SHA-256 hashes and checks the decompressed
+  bytes against it before every push (cheap; catches a bad build step).
+- **Packs** carry `manifest.json` (version, and per build the file name,
+  SHA-256 and size) and `manifest.json.sig`, an **Ed25519** signature. The
+  release public key is compiled into nav; verification uses
+  `crypto/ed25519` from the standard library and needs no network, so it
+  works air-gapped. nav verifies the signature, then each file's hash, on
+  import, on fetch, and again from the cache before each push.
+  Sigstore/cosign keyless signing was considered but needs online
+  transparency-log lookups to verify, which fails at air-gapped sites.
+  goreleaser's `signs:` step runs the signer in CI with the private key
+  from a repository secret.
+- **On the target**, the SSH channel's MAC already protects the bytes in
+  transit. The upload script checks the byte count, and `sha256sum` when
+  present, against the value nav passes, which catches a full disk or a
+  truncated write. On the root path (below), root re-checks the hash after
+  copying the file into a root-owned directory and before exec, which
+  closes the window where another process could swap the file.
+- **Reproducibility.** Collector builds use `-trimpath`, fixed ldflags and
+  `mod_timestamp`, so anyone can rebuild a release and compare hashes, and
+  customers can allow-list the published hashes in fapolicyd or their EDR.
+
+### Running it on the target
+
+One SSH session does the whole thing as the login user. nav streams the
+gzipped binary on stdin, followed by the request; the script reads exactly
+N bytes of binary so the rest of stdin is the request.
+
+```sh
+set -eu
+umask 077
+for d in "$NAV_DIR" "${XDG_RUNTIME_DIR:-}" /dev/shm "${TMPDIR:-/tmp}" /var/tmp "$HOME/.cache"; do
+  [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
+  # remove our own leftovers older than an hour, then try this directory
+  find "$d" -maxdepth 1 -name 'nav-collector.*' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+  w=$(mktemp -d "$d/nav-collector.XXXXXX") || continue
+  printf '#!/bin/sh\nexit 0\n' > "$w/t" && chmod 700 "$w/t"
+  if "$w/t" 2>/dev/null; then rm -f "$w/t"; break; fi
+  rm -rf "$w"; w=
+done
+[ -n "${w:-}" ] || { echo 'nav: no writable exec-capable directory' >&2; exit 97; }
+trap 'rm -rf "$w"' EXIT HUP INT TERM
+head -c "$NAV_GZ_SIZE" | gzip -dc > "$w/c"
+[ "$(wc -c < "$w/c")" -eq "$NAV_SIZE" ] || exit 98
+command -v sha256sum >/dev/null && { echo "$NAV_SHA  $w/c" | sha256sum -c --status || exit 98; }
+chmod 700 "$w/c"
+nice -n 19 "$w/c" --run -    # reads the request from the rest of stdin
+```
+
+(Sketch: the real script also handles a missing `gzip` by sending the raw
+bytes, and wraps the run in `timeout -s KILL` and `ionice -c3` when those
+exist.)
+
+Notes:
+
+- **Directory choice.** `$XDG_RUNTIME_DIR` (`/run/user/<uid>`, tmpfs, made
+  by systemd-logind) comes first: it is RAM-backed, private to the user and
+  wiped at logout, which is as close to memory-only as a shell allows.
+  `/dev/shm` is also tmpfs. `noexec` mounts, which hardened hosts set on
+  `/tmp`, `/dev/shm` and `/var/tmp`, are detected by actually executing a
+  two-line script rather than parsing mount options, which also catches
+  fapolicyd and SELinux denials. `collector.dir` names one directory
+  instead of the list.
+- **True memory-only exec** (`memfd_create` plus `execveat`) needs code on
+  the target to make the call, which a POSIX shell cannot do. Python or
+  Perl one-liners could, but relying on them is fragile, looks exactly
+  like malware to EDR, and is rejected. A tmpfs directory that is deleted
+  immediately gets the same result in practice.
+- **Self-deletion.** The collector unlinks its own file and directory as
+  its first act (Linux keeps a running file's inode), so nothing is
+  visible on disk even if the SSH session is killed a millisecond later.
+  The `trap` and the hourly sweep cover the small window before exec.
+- **fapolicyd / application allow-listing.** RHEL-family hosts with
+  fapolicyd refuse to run untrusted files. The test exec fails, nav reports
+  "exec denied by policy" and falls back. Customers who want the collector
+  there can trust its published hash.
+- **Bandwidth.** About 1.3 MB per target per run, gzipped. Fine on a LAN;
+  across a slow WAN link, `collector.push: false` for that site or profile.
+
+### sudo
+
+Most collector tasks need root: `setns` needs `CAP_SYS_ADMIN`, Docker's
+socket needs root or the `docker` group, and other users' cgroups and
+`/proc/<pid>/root` need root.
+
+`collector.run_as` is `user` (default) or `root`. With `root` and
+`become_credentials` set:
+
+1. The binary and request are uploaded into the user's private directory
+   as above, without sudo.
+2. One `RunPrivileged` call (the existing sudo path, which puts the
+   password on stdin and then redirects the command's stdin from
+   `/dev/null`) runs a second short script as root: make a root-owned
+   `0700` directory with `mktemp -d` under `/run`, `install -m 0500 -o 0
+   -g 0` the binary and request into it, verify the SHA-256 as root
+   (refuse to run if `sha256sum` is missing, since root must not run a
+   file it cannot check), exec it with the request file, and remove both
+   directories on exit.
+
+So the password never shares stdin with the binary, and root never
+executes a file that a non-root process can still modify. `sudo -n` with
+NOPASSWD rules works the same. `run_as: root` without any way to become
+root is a configuration error reported before connecting.
+
+When the collector runs as the user, tasks that need root report
+`needs root` and the module falls back for that data only.
+
+### Safety limits
+
+Production hosts first. Defaults, all overridable by `collector:` settings:
+
+| Limit | Default | How |
+|-------|---------|-----|
+| Wall time | 60s, and always less than the target's timeout | deadline in the request; the collector exits at it; `timeout -s KILL` wrapper when present; nav's context end kills the SSH session |
+| CPU | 1 OS thread for Go code, nice 19, idle IO class | `GOMAXPROCS`, `nice`, `ionice -c3` |
+| Memory | soft 64 MiB, hard 256 MiB | `GOMEMLIMIT`; a watchdog reads `/proc/self/statm` and exits with partial output past the hard limit |
+| Output | 32 MiB | the collector stops adding results and sets `truncated` |
+| Concurrency | 4 namespace workers | bounded pool inside the collector |
+| Lifetime | ends with the session | `PR_SET_PDEATHSIG` and stdin EOF both end it |
+
+Optionally, as root with systemd, `collector.cgroup: true` runs it inside
+`systemd-run --scope -p MemoryMax=256M -p CPUQuota=25%`, which makes the
+kernel enforce the limits. It is off by default because it creates a
+transient unit that shows up in the journal.
+
+The collector never runs more than once per target at a time; the engine
+already runs one module invocation per target, and the collector session
+is shared by every module that asks for it in that run.
+
+### Cleanup
+
+| Failure | What removes the files |
+|---------|------------------------|
+| Normal end | the collector removed them at start; `trap` removes the directory |
+| Collector crashes or is killed | already unlinked at start |
+| SSH drops after upload, before exec | `trap` on HUP; if the shell is killed outright, the next run's hourly sweep; tmpfs is wiped at reboot or logout |
+| Disk full during upload | size or hash check fails, `trap` removes the directory |
+| Root path | the root script's own `trap` removes the root copy, then the user directory |
+
+Nothing is ever installed: no unit files, no cron, no files outside the
+temporary directory, no `known_hosts` or SSH keys changed on the target.
+
+## Policy and configuration
+
+Three layers, the strictest wins for push permission:
+
+1. **Project** (`project.yaml`), for what a customer allows. A `deny`
+   here cannot be overridden by any inventory, profile or flag.
+
+```yaml
+policy:
+  collector_push: deny        # allow | deny (default allow: the inventory decides)
+  collector_download: deny    # allow | deny: never fetch packs for this project
+```
+
+2. **Inventory and access profiles.** The collector is set once per
+   device type, like other access settings, under `collector:` in
+   `defaults`, an access profile, or a target:
+
+```yaml
+defaults:
+  collector:
+    push: false            # copy and run nav-collector on targets (default false)
+    # run_as: user         # user | root (root needs become_credentials or NOPASSWD sudo)
+    # dir: ""              # one directory to use on the target instead of the search list
+    # timeout: 60s         # wall time on the target, capped below the target timeout
+    # max_memory: 256MiB   # hard limit; soft limit is a quarter of it
+    # cpus: 1              # GOMAXPROCS
+    # workers: 4           # namespaces read at once
+    # nice: 19
+    # cgroup: false        # systemd-run --scope with MemoryMax/CPUQuota (root only)
+    # download: false      # fetch missing builds from GitHub releases during a run
+    # redact_env: true     # keep container env var names, drop their values
+
+  containers:
+    # runtimes: [docker, podman, containerd, crio]   # default: all found
+    # sockets: {docker: /var/run/docker.sock}        # override socket paths
+    # socket_forward: true                           # use SSH unix-socket forwarding
+    # image_max_age_days: 180
+    # restart_warn: 5                                # restarts since start, or between runs
+    # expose_allow: ["80/tcp", "443/tcp"]            # published ports that are expected
+    # log_max_mb: 1024                               # json-file logs larger than this warn
+    # ignore: ["k8s_POD_*"]                          # container name patterns to leave out
+
+access:
+  linux-servers:
+    match: {kind: host, platform: linux}
+    collector:
+      push: true
+      run_as: root
+```
+
+3. **Run flags.** `--collector=off|auto|force` (`off` never pushes,
+   `force` fails instead of falling back, for testing) and
+   `--collector-dir` for dev builds.
+
+`nav collect -o json` reports per target which path each section used
+(`via: socket | collector | ssh`) and why it fell back, so a run against a
+customer site shows exactly what was executed where. These options go into
+`examples/inventory.yaml` and John's `navigator.yaml` (commented out) in
+the phase that adds them.
+
+## Fitting the module model
+
+New pieces, all compiled in like every other module:
+
+```
+cmd/nav-collector/       main for the collector (linux only)
+pkg/collector/           protocol types, Session (push, run, decode), policy, build lookup
+pkg/collector/agent/     the task implementations, shared by the binary and in-process use
+pkg/collector/builds/    embedded gzipped builds + manifest (build tag embedcollector)
+pkg/container/           vendor-neutral container model, runtime API client (GET allow-list)
+modules/container/       module "container": Collect, Check, later Map
+```
+
+- `module.Env` gets a lazily created `Collector(ctx)` beside `Transport`,
+  so a module asks for collector results and never deals with pushing,
+  platforms or policy. It returns `collector.ErrNotAllowed`,
+  `ErrUnsupportedPlatform` and similar typed errors that modules turn into
+  fallbacks. All modules on a target share one collector session per run,
+  so tasks from several modules go in one request where possible.
+- `transport.SSH` gets `DialUnix(ctx, target, path) (net.Conn, error)` on
+  the pooled connection, and a `Stream` capability (`Run` with an
+  `io.Reader` stdin) for the upload. The `local` transport implements both
+  trivially; the `fixture` transport replays them.
+- `modules/container` is a normal module: kind `host`, platform `linux`,
+  transports `ssh` and `local`. It is registered in `modules/all`, and the
+  existing Linux module is untouched. The Linux module may later ask the
+  collector for sections it currently reads with many commands, but that is
+  not part of this work.
+- Container facts are under the `container` module key
+  (`container:containers.<name>.state`), so `nav diff` and baselines track
+  them like any other facts, with restart counts and usage marked
+  volatile.
+
+## Container data model
+
+Shared by Docker, Podman, containerd and CRI-O, filled by whichever path
+read it (sketch, `pkg/container`):
+
+```go
+type Host struct {
+    Runtimes   []Runtime
+    Containers []Container
+    Networks   []Network
+    Images     []Image
+    Volumes    []Volume
+    Disk       *DiskUsage // runtime data root: filesystem, size, free, inodes
+}
+
+type Runtime struct {
+    Name, Version, APIVersion string // docker 27.3.1, podman 5.2...
+    Rootless   bool
+    Socket     string
+    DataRoot   string // /var/lib/docker
+    CgroupVer  int    // 1 or 2
+    LogDriver  string
+}
+
+type Container struct {
+    ID, Name, Runtime, Image, ImageID string
+    Pod        string            // pod or compose project, when known
+    State      string            // running, exited, restarting, paused, dead
+    ExitCode   int
+    StartedAt, FinishedAt time.Time
+    Restarts   int
+    RestartPolicy string
+    OOMKilled  bool
+    OOMKills   int               // from cgroup memory.events, when read
+    Health     *Health           // status, failing streak, last output (trimmed)
+    Limits     Limits            // memory, memory+swap, CPUs, pids
+    Usage      *Usage            // memory current, PSI, pids (collector)
+    Privileged bool
+    CapAdd     []string
+    NetworkMode string           // bridge, host, none, container:<id>, <network>
+    Ports      []PortBinding     // host IP, host port, container port, protocol
+    Mounts     []Mount           // type, source, destination, read-only
+    LogPath    string
+    LogBytes   int64
+    EnvKeys    []string          // values redacted by default
+    Labels     map[string]string
+    Netns      *Netns            // collector: interfaces, routes, resolv.conf
+}
+
+type Netns struct {
+    Interfaces []topology.Interface // same struct the Linux module and map use
+    Routes     []topology.Route
+    DNS        []string
+    Search     []string
+}
+```
+
+`Netns` reuses the topology interface and route types, so the MTU and
+routing checks that already exist for hosts work on containers unchanged,
+and a container can later appear in the map as a device behind its host's
+bridge (veth peer index gives the link).
+
+## Container checks
+
+All read-only; thresholds are `containers:` vars, so a profile can set them
+for every host. Checks that need data a path could not read report `skip`
+with the reason.
+
+| Check | Warns / fails when | Needs |
+|-------|--------------------|-------|
+| `container.state` | fail: a container with restart policy `always`/`unless-stopped` is not running, or is `dead`. warn: exited non-zero within the last day | socket or CLI |
+| `container.restart-loop` | fail: `restarting` now, or restarts rose by more than `restart_warn` since the last saved run. warn: restart count over `restart_warn` | socket or CLI; saved runs for the rate |
+| `container.oom` | fail: `OOMKilled` on the last exit, or `memory.events` `oom_kill` rose since the last run. warn: any OOM kill since start, or memory use above 90% of its limit | cgroup data needs collector or sudo |
+| `container.health` | fail: `unhealthy`. warn: health check failing streak above zero, or no health check on a container that publishes ports | socket or CLI |
+| `container.exposure` | warn: a port published on `0.0.0.0`/`::` that is not in `expose_allow`; fail: it is published while the host firewall (from Linux facts: ufw/firewalld) is active, because Docker's iptables rules bypass both, so the operator likely believes it is blocked. warn: `--network host`, `--privileged`, `CAP_SYS_ADMIN`/`NET_ADMIN`, or the Docker socket mounted into a container | socket or CLI, plus Linux firewall facts |
+| `container.image-age` | warn: image created over `image_max_age_days` ago; running image ID differs from what its tag now points to (pulled but not recreated); tag `latest` | socket or CLI |
+| `container.image-cves` | hook only: emits image references and digests; a scanner integration (Trivy or Grype on the controller, against a registry or an exported SBOM) can attach findings later. Nothing is scanned on the target | facts |
+| `container.limits` | warn: no memory limit; memory limit above host RAM; sum of CPU limits above host CPUs times `cpu_overcommit` | socket or CLI, Linux facts |
+| `container.mtu` | fail: a container interface MTU above its host bridge's or the host uplink's MTU (common with VXLAN, WireGuard or cloud uplinks at 1450 while Docker's default bridge stays 1500, which breaks large TLS and PMTU silently). warn: networks with differing MTUs on one host | collector, or nsenter over SSH; Linux facts |
+| `topology.container-mtu-mismatch` | the same comparison carried through the saved map to the switch port the host uplinks to, the container-side extension of `topology.host-mtu-mismatch` (compares against the switch port's L3 MTU, as fixed in 24a1075) | map plus collector |
+| `container.subnets` | fail: a container network subnet overlaps a host route or a connected LAN (Docker's `172.17.0.0/16` and `172.18+` pools often collide with customer `172.16.0.0/12` networks, making those hosts unreachable from the box). warn: overlaps with subnets seen elsewhere in the site's map | socket or CLI, Linux routes, map |
+| `container.dns` | fail: a container's resolver is unreachable from its namespace or is a loopback stub that is not the runtime's embedded DNS. warn: differs from the host's resolvers with no `--dns` set | collector |
+| `container.forwarding` | fail: containers on bridge networks while `net.ipv4.ip_forward` is 0, or the iptables FORWARD policy drops with no Docker chains (often after a firewall reload wiped them). warn: `br_netfilter` missing where the runtime expects it | Linux facts, sudo for iptables |
+| `container.disk` | fail/warn: runtime data root over `fs_fail_pct`/`fs_warn_pct` for space or inodes (overlay layers are inode-heavy). warn: reclaimable images and build cache over 25% of the filesystem; volumes no container uses | socket (`system df`) or CLI |
+| `container.logs` | warn: `json-file` logging with no `max-size` and a log over `log_max_mb`; `/var/lib/docker/containers` growing between runs | socket or CLI, sudo for sizes |
+
+## Kubernetes
+
+When the deferred Kubernetes phase starts, the Kubernetes module reads
+pods, containers, restarts, OOM-killed last states, probes and resource
+requests through the API with client-go. The node side then reuses this
+work: for a cluster node in the inventory, the container module reads CRI
+(containerd or CRI-O) through crictl or the collector, and pod and
+container names come from the CRI labels (`io.kubernetes.pod.name`,
+`io.kubernetes.pod.namespace`), so `container.mtu` and the netns data join
+API pods to node namespaces. nav never pushes anything into pods or runs a
+DaemonSet; that would be an install.
+
+## Testing
+
+- **Collector tasks** run against recorded `/proc`, `/sys` and netlink
+  data through small interfaces, like the Linux module's fixtures, plus a
+  `linux`-only integration test that runs the real binary in a network
+  namespace in CI (GitHub's Ubuntu runners allow `unshare -n` as root).
+- **Push and run** is tested end to end with `pkg/transport/sshtest`,
+  extended so a handler can read stdin: the test server runs the upload
+  script logic and checks the bytes, sizes and hashes, including noexec,
+  fapolicyd-style exec denial, disk full and dropped sessions.
+- **Runtime API** is tested with an `httptest` server on a unix socket
+  answering recorded Docker and Podman responses (recorded from navdev, see
+  below), and the allow-list has a test that every non-GET or unlisted path
+  is refused.
+- **Platform matrix:** CI cross-builds every collector build, enforces the
+  size budget, and runs the amd64 and arm64 builds natively and the others
+  under `qemu-user` for a smoke test (`--version` and one task).
+- **Lab:** navdev (Rocky, amd64) needs a container runtime for live tests.
+  Podman is in Rocky's base repos and covers rootless and rootful; Docker
+  CE would add the Docker API. switch1 is never touched.
+
+## Security review notes
+
+1. **The Docker socket is root.** Anyone who can talk to it can start a
+   privileged container. nav's client is GET-only with a fixed path list,
+   checked before sending, and covered by tests. Docs must say plainly
+   that putting the SSH user in the `docker` group to let nav read it gives
+   that user root; prefer `run_as: root` through sudo with a scoped rule,
+   or the collector.
+2. **Inspect output carries secrets.** Container env vars routinely hold
+   passwords and tokens. By default nav keeps env var names and drops the
+   values (`redact_env: true`), and drops label values whose keys look
+   secret (`*password*`, `*token*`, `*secret*`, `*key*`). Saved runs and
+   baselines are already `0600` in `0700` directories.
+3. **Running our binary on customer hosts.** Push is off by default, can
+   be denied per project, and every push is logged on the controller
+   (target, user, directory, build hash, duration). The collector's
+   behaviour is limited by design (no network, no exec, no writes outside
+   its directory) and enforced in review and by tests. A later hardening
+   step can apply a Landlock ruleset (Linux 5.13+) so the kernel enforces
+   the write restriction, and a seccomp filter denying `connect` to
+   anything but `AF_UNIX`/`AF_NETLINK`.
+4. **Supply chain.** Embedded builds come from the same CI run as nav;
+   packs are Ed25519-signed with a key held only in CI; verification is
+   offline. Builds are reproducible so a customer can rebuild and compare.
+   The collector has no third-party dependencies, only the standard
+   library, which keeps its review surface small.
+5. **Tampering on the target.** As the login user, files live in a `0700`
+   directory owned by that user; any process able to swap them already runs
+   as that user. As root, root copies the file into a root-owned directory
+   and checks the hash before exec.
+6. **EDR and audit.** Executing a fresh binary from `/run/user` or `/tmp`
+   is what many intrusions look like, and EDR products may alert or kill
+   it. That is a strong reason for opt-in. The binary has a stable name
+   and published hashes so security teams can allow-list it, and the docs
+   say so.
+7. **Untrusted output.** nav treats collector output as untrusted input:
+   size-capped, strictly decoded, and never evaluated. A compromised host
+   can lie to nav, as it can to any read-only tool; checks report what the
+   host said.
+8. **Downloads.** Only from the GitHub release of nav's own version, over
+   HTTPS, only when asked, and always verified against the compiled-in key
+   before the file reaches the cache.
+
+## Rejected options
+
+- **A resident agent or a DaemonSet:** an install, against the project's
+  agentless rule, and something customers must approve and patch.
+- **Copying nav itself to the target:** it is 15 MB, built for the
+  controller's OS, and carries far more code than needed on a production
+  host.
+- **Python or shell collectors:** depend on interpreter versions present
+  on the host, cannot call `setns`, and Python is absent on many minimal
+  and container hosts.
+- **memfd exec through Perl or Python:** fragile and indistinguishable
+  from fileless malware.
+- **Cosign keyless signatures:** verification needs the transparency log
+  online, which fails air-gapped.
+- **Embedding every build:** nearly doubles nav for platforms most users
+  never meet; the pack covers them.
+- **A gRPC client in nav for containerd/CRI-O in the first phases:** adds
+  several MB to nav; `crictl` over SSH covers it until the collector
+  speaks CRI.
+
+## Phased implementation plan
+
+Each phase ends merged to `develop` with tests, docs and the inventory
+examples updated, and is usable on its own.
+
+| Phase | Scope | Done when |
+|-------|-------|-----------|
+| **C1. Containers without push** | `pkg/container` model; SSH unix-socket forwarding in `transport.SSH`; GET-only Docker and Podman API client; CLI fallbacks (`docker`/`podman inspect`, `crictl -o json`); `modules/container` Collect; checks that need no namespace data: state, restart-loop, health, exposure (with firewall facts), image-age, limits, subnets, disk, logs, and oom from `OOMKilled`; env redaction; `containers:` options in examples and navigator.yaml | `nav collect` and `nav check` show containers on navdev with Podman (rootless and rootful) from a Mac, over socket and over CLI |
+| **C2. Collector and push** | `cmd/nav-collector`, `pkg/collector` protocol and Session, `pkg/collector/agent` tasks (`runtime.inventory`, `netns.scan`, `cgroup.stats`), upload script with directory search, noexec detection, self-delete, sweep, limits, deadline, the root path through `RunPrivileged`; `Env.Collector`; embedded builds through `make build` and the `embedcollector` tag; `collector:` options and the project `policy:`; push logging; container.mtu, container.dns, oom from cgroups | `nav check` on navdev pushes, runs as user and as root, leaves nothing behind (checked by listing the candidate directories), and falls back cleanly with push denied or `/run/user` noexec |
+| **C3. Packaging and integrity** | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
+| **C4. Network depth and the map** | containers as map devices behind host bridges (veth peers), `topology.container-mtu-mismatch` against the switch port, subnet overlap against the site map, container.forwarding with iptables via sudo | `nav map` on the lab shows navdev's containers and the MTU check carries through to switch1's port (read-only) |
+| **C5. Extensions** | CVE hook (image digests and SBOM export for an external scanner), minimal CRI client in the collector, Landlock and seccomp hardening, Kubernetes node integration once the Kubernetes phase starts | as each lands |
+
+C1 is useful by itself and does not depend on any decision below. C2 and
+C3 are where the open questions matter.
+
+## Open questions for John
+
+My recommendation is listed first in each; I will proceed on these unless
+you say otherwise.
+
+1. **Is push opt-in?** Recommend **off by default**, enabled once per
+   device type in an access profile (`collector.push: true`), and
+   deniable per project. The alternative, on by default, makes deep
+   container checks work out of the box but runs our binary on every
+   customer host the first time someone types `nav check`.
+2. **Which builds are embedded?** Recommend **amd64, arm64 and arm (v6)**,
+   about 5 MB extra on a 15 MB nav, with everything else in the pack.
+3. **Downloads during a run?** Recommend **never by default**; `nav
+   collector fetch` or `collector.download: true` when wanted.
+4. **Redact container env values by default?** Recommend **yes**.
+5. **Containers in `nav map`?** Recommend **yes, in C4**, as devices
+   behind their host's bridge, hidden with a flag for busy hosts.
+6. **Lab runtime:** may I install Podman on navdev (and optionally Docker
+   CE) for C1 testing? It is a change to the lab box, so I will ask
+   before doing it.
