@@ -766,7 +766,7 @@ they show up in `nav check`, reports and the TUI with no special case.
 | `topology.lag-incomplete` | (warn) Some LAG members are down or land on different peers |
 | `topology.new-device` | (warn, opt in) A device appeared since the previous snapshot |
 | `topology.host-vlan-mismatch` | A managed server tags a VLAN (a VLAN interface on the NIC, its bond or bridge) that its switch port does not carry tagged, or carries as the port's native VLAN (warn when the link is inferred from the MAC table) |
-| `topology.host-mtu-mismatch` | (warn) A server's MTU is above the L2 MTU (else MTU) of the switch port the MAC table places it on |
+| `topology.host-mtu-mismatch` | (warn) A server's MTU is above the MTU of the switch port the MAC table places it on |
 | `topology.duplicate-ip` | (warn) An address is configured on one device and answers ARP from another's MAC, or ARP tables disagree on its MAC |
 | `mikrotik.discovery-on-wan` | (warn) Neighbour discovery is enabled on a WAN interface list (built as a module check) |
 
@@ -816,7 +816,8 @@ How they work today (`pkg/topology/check.go`):
   between). The VLANs the server tags are its VLAN interfaces on that NIC,
   on the bond the NIC belongs to, or on the bridge it is a port of; the
   switch must list the port as tagged for each. MTU is judged here only on
-  inferred links, against the port's L2 MTU when known, since
+  inferred links, against the port's MTU (L2 MTU adds room for the
+  Ethernet and VLAN headers, so it is not compared), since
   `topology.mtu-mismatch` already covers the discovery links.
 - `topology.duplicate-ip` reads every observation's own addresses and ARP
   table (`address_conflicts` in the snapshot). An address needs ARP

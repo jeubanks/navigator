@@ -291,7 +291,7 @@ func (c *checker) switchTagged(dev string, port Interface) (vlans []int, known b
 
 // hostUplinks compares each host port with its switch port: VLANs the
 // host tags must be tagged on the switch port, and on links known only
-// from the MAC table the host MTU must fit the switch port (links that a
+// from the MAC table the host MTU must not exceed the switch port's (links that a
 // discovery protocol confirms are covered by topology.mtu-mismatch).
 // Problems fail on discovery links and warn on inferred ones, which may
 // cross an unmanaged switch.
@@ -336,17 +336,17 @@ func (c *checker) hostUplinks() []Finding {
 		if !p.inferred {
 			continue
 		}
-		limit, what := p.swIf.L2MTU, "L2 MTU"
-		if limit == 0 {
-			limit, what = p.swIf.MTU, "MTU"
-		}
+		// L2 MTU leaves room for the Ethernet and VLAN headers, so the
+		// server's MTU is compared with the port's MTU, as
+		// topology.mtu-mismatch does.
+		limit := p.swIf.MTU
 		if p.hostIf.MTU == 0 || limit == 0 {
 			continue
 		}
 		mtuCompared++
 		if p.hostIf.MTU > limit {
 			mtuBad = append(mtuBad, Finding{ID: CheckHostMTU, Status: statusWarn, Device: c.who(p.host),
-				Message: fmt.Sprintf("%s has MTU %d, above the %s %d of %s: large frames are dropped%s", hEnd, p.hostIf.MTU, what, limit, sEnd, via),
+				Message: fmt.Sprintf("%s has MTU %d, above the MTU %d of %s: large frames are dropped%s", hEnd, p.hostIf.MTU, limit, sEnd, via),
 				Details: map[string]any{"host": hEnd, "switch": sEnd, "host_mtu": p.hostIf.MTU, "switch_limit": limit, "confidence": string(p.link.Confidence)}})
 		}
 	}

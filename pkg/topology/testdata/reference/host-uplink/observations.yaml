@@ -2,7 +2,7 @@
 # not (the switch's MAC table places it, an inferred link).
 #   - db-1 tags VLANs 20 and 30 on bond0; ether2/ether3 tag only 20.
 #   - app-1 tags VLAN 10 on eth0, but 10 is ether5's native VLAN, and its
-#     MTU 9000 is above ether5's L2 MTU 1592.
+#     MTU 9000 is above ether5's MTU 1500.
 #   - 10.0.0.50 is configured on app-1, but the switch's ARP table answers
 #     it from another MAC: a duplicate address.
 #   - Both servers run Docker with 172.17.0.1 on docker0, which is not a
