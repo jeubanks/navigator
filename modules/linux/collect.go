@@ -188,7 +188,7 @@ func gatherNetwork(r *runner, e *extended, units map[string]bool, wrap func(stri
 	net["firewall"] = gatherFirewall(r, e, units, wrap)
 
 	if out, err := r.ok(wrap(CmdListening)); err != nil {
-		e.fail("network.listening", err)
+		e.unavailable["network.listening"] = sudoHint(err.Error())
 	} else {
 		net["listening"] = parseListening(out)
 	}
@@ -223,12 +223,20 @@ func gatherFirewall(r *runner, e *extended, units map[string]bool, wrap func(str
 			return fw
 		}
 	}
-	msg := err.Error()
+	msg := sudoHint(err.Error())
 	if !strings.HasPrefix(wrap(cmd), "sudo ") {
 		msg += " (reading firewall rules usually needs root: set vars.sudo: true, plus become_credentials if sudo wants a password)"
 	}
 	e.unavailable["network.firewall.rules"] = msg
 	return fw
+}
+
+// sudoHint explains how to give nav a sudo password when sudo -n wanted one.
+func sudoHint(msg string) string {
+	if strings.Contains(msg, "a password is required") {
+		msg += " (set become_credentials: password, keyring:<name> or ssh, or pass -K)"
+	}
+	return msg
 }
 
 // firewallCommand is the command that lists rules for the active firewall.
