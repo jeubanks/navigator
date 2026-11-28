@@ -336,3 +336,23 @@ func TestCheckFilesystemThresholds(t *testing.T) {
 		}
 	}
 }
+
+// TestCollectRockySudo replays navdev with passwordless sudo: firewalld
+// lists its rules and ss names every socket's owner.
+func TestCollectRockySudo(t *testing.T) {
+	env, _ := sshHost(t, "rocky10", map[string]any{"sudo": true})
+	f, err := New().Collect(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := f.Data
+	want(t, d, "network.firewall.rules.zone", "public")
+	want(t, d, "network.firewall.rules.interfaces", []string{"ens18"})
+	want(t, d, "network.firewall.rules.services", []string{"cockpit", "dhcpv6-client", "ssh"})
+	want(t, d, "network.firewall.rules.masquerade", false)
+	want(t, d, "network.listening[0].process", "sshd")
+	want(t, d, "network.listening[2].process", "chronyd")
+	if _, ok := d["unavailable"]; ok {
+		t.Errorf("unavailable = %v", d["unavailable"])
+	}
+}
