@@ -32,3 +32,11 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Navigator
+/bin/
+/dist/
+/navigator.yaml
+
+# Claude Code local settings
+.claude/settings.local.json

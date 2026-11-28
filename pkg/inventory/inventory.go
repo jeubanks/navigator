@@ -1,0 +1,185 @@
+// Package inventory defines Navigator's targets and the inventory file that
+// lists them.
+package inventory
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Kind is the broad class of a target.
+type Kind string
+
+// Supported target kinds.
+const (
+	KindHost    Kind = "host"
+	KindSwitch  Kind = "switch"
+	KindCluster Kind = "cluster"
+)
+
+// Valid reports whether k is a known kind.
+func (k Kind) Valid() bool {
+	switch k {
+	case KindHost, KindSwitch, KindCluster:
+		return true
+	}
+	return false
+}
+
+// Target is a single system Navigator can talk to.
+type Target struct {
+	Name     string `json:"name" yaml:"name"`
+	Kind     Kind   `json:"kind" yaml:"kind"`
+	Platform string `json:"platform,omitempty" yaml:"platform,omitempty"`
+
+	Address   string `json:"address,omitempty" yaml:"address,omitempty"`
+	Port      int    `json:"port,omitempty" yaml:"port,omitempty"`
+	Transport string `json:"transport,omitempty" yaml:"transport,omitempty"`
+	User      string `json:"user,omitempty" yaml:"user,omitempty"`
+
+	// Credentials is a reference (for example "keyring:sw-core" or
+	// "env:ROUTEROS_PASSWORD"), never a secret.
+	Credentials string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
+
+	// Kubeconfig and Context select a Kubernetes cluster.
+	Kubeconfig string `json:"kubeconfig,omitempty" yaml:"kubeconfig,omitempty"`
+	Context    string `json:"context,omitempty" yaml:"context,omitempty"`
+
+	Groups []string          `json:"groups,omitempty" yaml:"groups,omitempty"`
+	Labels map[string]string `json:"labels,omitempty" yaml:"labels,omitempty"`
+
+	// Vars holds module-specific settings.
+	Vars map[string]any `json:"vars,omitempty" yaml:"vars,omitempty"`
+}
+
+// InGroup reports whether the target belongs to group g.
+func (t Target) InGroup(g string) bool {
+	for _, x := range t.Groups {
+		if x == g {
+			return true
+		}
+	}
+	return false
+}
+
+// Defaults apply to every target that does not set its own value.
+type Defaults struct {
+	Transport   string        `json:"transport,omitempty" yaml:"transport,omitempty"`
+	User        string        `json:"user,omitempty" yaml:"user,omitempty"`
+	Credentials string        `json:"credentials,omitempty" yaml:"credentials,omitempty"`
+	Timeout     time.Duration `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	SSH         SSHSettings   `json:"ssh,omitempty" yaml:"ssh,omitempty"`
+}
+
+// SSHSettings tune the SSH transport for the whole inventory. Credentials
+// are never set here: the SSH agent or a target's file:<key path> reference
+// supplies them.
+type SSHSettings struct {
+	// Port is used by SSH targets that set no port. Default 22.
+	Port int `json:"port,omitempty" yaml:"port,omitempty"`
+	// KnownHosts lists known_hosts files. Default: ~/.ssh/known_hosts.
+	KnownHosts []string `json:"known_hosts,omitempty" yaml:"known_hosts,omitempty"`
+	// ConnectTimeout bounds connect plus handshake. Default 10s.
+	ConnectTimeout time.Duration `json:"connect_timeout,omitempty" yaml:"connect_timeout,omitempty"`
+	// KeepAlive is the keepalive interval. Default 30s.
+	KeepAlive time.Duration `json:"keepalive,omitempty" yaml:"keepalive,omitempty"`
+	// MaxSessions caps concurrent commands per connection. Default 8.
+	MaxSessions int `json:"max_sessions,omitempty" yaml:"max_sessions,omitempty"`
+}
+
+// Inventory is the parsed inventory file.
+type Inventory struct {
+	Defaults Defaults `json:"defaults" yaml:"defaults"`
+	Targets  []Target `json:"targets" yaml:"targets"`
+}
+
+// Load reads and validates an inventory file.
+func Load(path string) (*Inventory, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read inventory: %w", err)
+	}
+	return Parse(b)
+}
+
+// Parse decodes and validates inventory YAML, then applies defaults.
+func Parse(b []byte) (*Inventory, error) {
+	var inv Inventory
+	if err := yaml.Unmarshal(b, &inv); err != nil {
+		return nil, fmt.Errorf("parse inventory: %w", err)
+	}
+	if err := inv.validate(); err != nil {
+		return nil, err
+	}
+	inv.applyDefaults()
+	if err := inv.validateTransports(); err != nil {
+		return nil, err
+	}
+	return &inv, nil
+}
+
+func (inv *Inventory) validate() error {
+	seen := map[string]bool{}
+	for i, t := range inv.Targets {
+		if t.Name == "" {
+			return fmt.Errorf("inventory: target %d has no name", i)
+		}
+		if seen[t.Name] {
+			return fmt.Errorf("inventory: duplicate target %q", t.Name)
+		}
+		seen[t.Name] = true
+		if !t.Kind.Valid() {
+			return fmt.Errorf("inventory: target %q has invalid kind %q", t.Name, t.Kind)
+		}
+	}
+	return nil
+}
+
+// validateTransports checks settings that depend on defaults being applied.
+func (inv *Inventory) validateTransports() error {
+	for _, t := range inv.Targets {
+		if t.Port < 0 || t.Port > 65535 {
+			return fmt.Errorf("inventory: target %q has invalid port %d", t.Name, t.Port)
+		}
+		if t.Transport == "ssh" && t.Address == "" {
+			return fmt.Errorf("inventory: target %q uses ssh but has no address", t.Name)
+		}
+	}
+	return nil
+}
+
+func (inv *Inventory) applyDefaults() {
+	for i := range inv.Targets {
+		t := &inv.Targets[i]
+		if t.Transport == "" {
+			t.Transport = inv.Defaults.Transport
+		}
+		if t.User == "" {
+			t.User = inv.Defaults.User
+		}
+		if t.Credentials == "" {
+			t.Credentials = inv.Defaults.Credentials
+		}
+
+	}
+}
+
+// Groups returns every group name used in the inventory, sorted.
+func (inv *Inventory) Groups() []string {
+	set := map[string]bool{}
+	for _, t := range inv.Targets {
+		for _, g := range t.Groups {
+			set[g] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for g := range set {
+		out = append(out, g)
+	}
+	sort.Strings(out)
+	return out
+}

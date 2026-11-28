@@ -1,0 +1,285 @@
+package cli
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jeubanks/navigator/internal/version"
+	"github.com/jeubanks/navigator/pkg/engine"
+	"github.com/jeubanks/navigator/pkg/inventory"
+	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/output"
+	"github.com/jeubanks/navigator/pkg/transport"
+)
+
+func newVersionCmd(o *options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print version information",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			v := version.Get()
+			return o.render(cmd.OutOrStdout(), output.TableData{
+				Head: []string{"version", "commit", "date"},
+				Body: [][]string{{v.Version, v.Commit, v.Date}},
+				Data: v,
+			})
+		},
+	}
+}
+
+type moduleRow struct {
+	module.Info  `yaml:",inline"`
+	Capabilities []string `json:"capabilities" yaml:"capabilities"`
+}
+
+func newModulesCmd(o *options) *cobra.Command {
+	cmd := &cobra.Command{Use: "modules", Short: "Inspect built-in modules"}
+	cmd.AddCommand(&cobra.Command{
+		Use:   "list",
+		Short: "List registered modules and their capabilities",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			var data []moduleRow
+			var rows [][]string
+			for _, m := range o.reg.All() {
+				info, caps := m.Info(), module.Capabilities(m)
+				data = append(data, moduleRow{Info: info, Capabilities: caps})
+				kinds := make([]string, len(info.Kinds))
+				for i, k := range info.Kinds {
+					kinds[i] = string(k)
+				}
+				rows = append(rows, []string{info.Name, strings.Join(kinds, ","), strings.Join(info.Platforms, ","), strings.Join(caps, ","), info.Description})
+			}
+			return o.render(cmd.OutOrStdout(), output.TableData{
+				Head: []string{"name", "kinds", "platforms", "capabilities", "description"},
+				Body: rows,
+				Data: data,
+			})
+		},
+	})
+	return cmd
+}
+
+type selectFlags struct {
+	targets []string
+	groups  []string
+	labels  string
+	kinds   []string
+}
+
+func (s *selectFlags) register(cmd *cobra.Command) {
+	f := cmd.Flags()
+	f.StringSliceVarP(&s.targets, "target", "t", nil, "target name (repeatable)")
+	f.StringSliceVarP(&s.groups, "group", "g", nil, "group name (repeatable)")
+	f.StringVarP(&s.labels, "selector", "l", "", "label selector, e.g. role=leaf,site=dc1")
+	f.StringSliceVar(&s.kinds, "kind", nil, "target kind: host, switch, cluster")
+}
+
+func (s *selectFlags) selection() (inventory.Selection, error) {
+	labels, err := inventory.ParseLabels(s.labels)
+	if err != nil {
+		return inventory.Selection{}, err
+	}
+	sel := inventory.Selection{Names: s.targets, Groups: s.groups, Labels: labels}
+	for _, k := range s.kinds {
+		kind := inventory.Kind(k)
+		if !kind.Valid() {
+			return sel, fmt.Errorf("invalid kind %q", k)
+		}
+		sel.Kinds = append(sel.Kinds, kind)
+	}
+	return sel, nil
+}
+
+func (o *options) selectTargets(s *selectFlags) ([]inventory.Target, error) {
+	_, targets, err := o.selectInventory(s)
+	return targets, err
+}
+
+func (o *options) selectInventory(s *selectFlags) (*inventory.Inventory, []inventory.Target, error) {
+	inv, err := o.loadInventory()
+	if err != nil {
+		return nil, nil, err
+	}
+	sel, err := s.selection()
+	if err != nil {
+		return nil, nil, err
+	}
+	targets, err := inv.Select(sel)
+	return inv, targets, err
+}
+
+// sshPool builds the SSH connection pool for a run from inventory defaults,
+// with command-line flags taking precedence.
+func (o *options) sshPool(inv *inventory.Inventory) *transport.SSH {
+	d := inv.Defaults.SSH
+	opts := transport.SSHOptions{
+		KnownHosts:     d.KnownHosts,
+		Port:           d.Port,
+		ConnectTimeout: d.ConnectTimeout,
+		KeepAlive:      d.KeepAlive,
+		MaxSessions:    d.MaxSessions,
+	}
+	if len(o.knownHosts) > 0 {
+		opts.KnownHosts = o.knownHosts
+	}
+	if o.sshConnectTimeout > 0 {
+		opts.ConnectTimeout = o.sshConnectTimeout
+	}
+	return transport.NewSSH(opts)
+}
+
+func newInventoryCmd(o *options) *cobra.Command {
+	cmd := &cobra.Command{Use: "inventory", Aliases: []string{"inv"}, Short: "Inspect the inventory"}
+	sf := &selectFlags{}
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "List targets",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			targets, err := o.selectTargets(sf)
+			if err != nil {
+				return err
+			}
+			rows := make([][]string, 0, len(targets))
+			for _, t := range targets {
+				rows = append(rows, []string{t.Name, string(t.Kind), t.Platform, t.Address, t.Transport, strings.Join(t.Groups, ","), formatLabels(t.Labels)})
+			}
+			if targets == nil {
+				targets = []inventory.Target{}
+			}
+			return o.render(cmd.OutOrStdout(), output.TableData{
+				Head: []string{"name", "kind", "platform", "address", "transport", "groups", "labels"},
+				Body: rows,
+				Data: targets,
+			})
+		},
+	}
+	sf.register(list)
+	cmd.AddCommand(list)
+	return cmd
+}
+
+func newRunCmd(o *options, op, short string) *cobra.Command {
+	sf := &selectFlags{}
+	var modules []string
+	cmd := &cobra.Command{
+		Use:   op,
+		Short: short,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			inv, targets, err := o.selectInventory(sf)
+			if err != nil {
+				return err
+			}
+			for _, m := range modules {
+				if _, ok := o.reg.Get(m); !ok {
+					return fmt.Errorf("unknown module %q", m)
+				}
+			}
+			timeout := o.timeout
+			if !cmd.Flags().Changed("timeout") && inv.Defaults.Timeout > 0 {
+				timeout = inv.Defaults.Timeout
+			}
+			pool := o.sshPool(inv)
+			defer func() { _ = pool.Close() }()
+			eng := engine.New(o.reg, engine.Options{
+				Concurrency: o.concurrency,
+				Timeout:     timeout,
+				Modules:     modules,
+				Dialer:      transport.NewDialer(pool),
+				Log:         o.log,
+			})
+			results := eng.Run(cmd.Context(), engine.Operation(op), targets)
+			if results == nil {
+				results = []engine.Result{}
+			}
+			var td output.TableData
+			if op == string(engine.OpCheck) {
+				td = checkTable(results)
+			} else {
+				td = collectTable(results)
+			}
+			if err := o.render(cmd.OutOrStdout(), td); err != nil {
+				return err
+			}
+			if engine.Failed(results) {
+				return errChecksFailed
+			}
+			return nil
+		},
+	}
+	sf.register(cmd)
+	cmd.Flags().StringSliceVarP(&modules, "module", "m", nil, "only run these modules (repeatable)")
+	return cmd
+}
+
+func collectTable(results []engine.Result) output.TableData {
+	var rows [][]string
+	for _, r := range results {
+		if r.Error != "" {
+			rows = append(rows, []string{r.Target, dash(r.Module), "error", r.Error})
+			continue
+		}
+		if r.Facts == nil {
+			continue
+		}
+		keys := make([]string, 0, len(r.Facts.Data))
+		for k := range r.Facts.Data {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			rows = append(rows, []string{r.Target, r.Module, k, fmt.Sprint(r.Facts.Data[k])})
+		}
+	}
+	return output.TableData{Head: []string{"target", "module", "key", "value"}, Body: rows, Data: results}
+}
+
+func checkTable(results []engine.Result) output.TableData {
+	var rows [][]string
+	for _, r := range results {
+		if r.Error != "" {
+			rows = append(rows, []string{r.Target, dash(r.Module), "-", string(module.StatusError), r.Error})
+		}
+		for _, c := range r.Checks {
+			rows = append(rows, []string{c.Target, c.Module, c.ID, string(c.Status), c.Message})
+		}
+	}
+	return output.TableData{Head: []string{"target", "module", "check", "status", "message"}, Body: rows, Data: results}
+}
+
+func newTUICmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "tui",
+		Short: "Interactive terminal UI (planned)",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return fmt.Errorf("the TUI is not implemented yet; see docs/design.md")
+		},
+	}
+}
+
+func formatLabels(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + "=" + m[k]
+	}
+	return strings.Join(parts, ",")
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

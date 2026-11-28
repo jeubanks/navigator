@@ -1,0 +1,343 @@
+# Navigator design
+
+Navigator is a single Go binary, `nav`, for diagnosing and configuring Linux hosts,
+network switches and clusters. It has a full CLI for scripting and CI, and a
+TUI for interactive browsing of systems, configurations and reports. Both are
+thin layers over one core library, so anything the TUI can do is also
+scriptable from the CLI.
+
+First targets:
+
+- **Switches:** MikroTik RouterOS (v7 REST API, with SSH as fallback).
+- **Clusters:** Kubernetes (client-go with kubeconfig contexts).
+- **Hosts:** Linux, as the base diagnostic module that everything else builds on.
+
+## Goals and non-goals
+
+Goals:
+
+- One static binary that can be dropped onto a jump host or node.
+- Runs as a controller on engineers' macOS and Windows laptops as well as
+  Linux servers (amd64 and arm64). Core code has no OS-specific behaviour
+  outside small `_unix.go` / `_windows.go` files.
+- Adding a new vendor, platform, check or config type means adding one package
+  under `modules/` and one import line. No change to the core.
+- Every command supports `table`, `json` and `yaml` output.
+- Config changes are safe by default: plan and diff first, back up, apply,
+  verify, and roll back on failure. Every apply is audited.
+
+Non-goals (for now):
+
+- Runtime-loaded plugins (Go's `plugin` package or external exec plugins).
+- A long-running server or agent. Navigator runs, reports and exits.
+- Replacing full config management (Ansible, Terraform). Navigator focuses on
+  inspection, drift and targeted, reviewed changes.
+
+## Repository layout
+
+```
+cmd/nav/              main package (binary `nav`); wires modules and runs the CLI
+internal/cli/         Cobra commands (thin: parse flags, call engine, render)
+internal/tui/         Bubble Tea TUI (planned)
+internal/version/     build metadata set via -ldflags
+pkg/inventory/        targets, groups, labels, selectors, inventory file loader
+pkg/module/           module interfaces, result types, registry
+pkg/engine/           concurrent fan-out of modules across targets
+pkg/transport/        exec transports (local, SSH) and the Transport interface
+pkg/transport/fixture recorded-output transport for tests
+pkg/output/           table / JSON / YAML renderers
+modules/linux/        Linux host diagnostics
+modules/mikrotik/     MikroTik RouterOS switches
+modules/kubernetes/   Kubernetes clusters
+modules/all/          blank-imports every built-in module
+docs/                 design and user docs
+examples/             sample inventory files
+```
+
+`pkg/` is the public library surface; `internal/` holds the front ends.
+
+## Module model
+
+Modules are compiled in and register themselves with a registry from an
+`init()` function. `modules/all` blank-imports every built-in module, and
+`cmd/nav` imports `modules/all`. This keeps the binary static, makes
+modules type-checked against the core, and avoids the platform and version
+coupling of Go's `plugin` package.
+
+Every module implements `module.Module`:
+
+```go
+type Module interface {
+    Info() Info // name, description, supported kinds and platforms
+}
+```
+
+Capabilities are optional interfaces, detected by type assertion:
+
+| Interface    | Method                                   | Purpose                                  |
+|--------------|------------------------------------------|------------------------------------------|
+| `Discoverer` | `Discover(ctx, env) ([]inventory.Target, error)` | Find new targets (e.g. cluster nodes, LLDP neighbours) |
+| `Collector`  | `Collect(ctx, env) (*Facts, error)`      | Gather read-only facts                    |
+| `Checker`    | `Check(ctx, env) ([]CheckResult, error)` | Evaluate health / compliance checks       |
+| `Applier`    | `Plan(ctx, env, desired)` / `Apply(ctx, env, plan)` | Compute a diff, then apply it   |
+
+`Info` declares which target kinds (`host`, `switch`, `cluster`) and platforms
+(`linux`, `routeros`, `kubernetes`) the module supports. The engine only runs
+a module against targets it supports.
+
+`module.Env` is what a module receives: the target, a lazily dialled exec
+transport (so API-only modules such as Kubernetes never open SSH), and a
+logger. Modules never read global state or flags.
+
+### Adding a module
+
+1. Create `modules/<name>/` with a type that implements `Module` and any
+   capability interfaces.
+2. Call `module.Register(New())` from `init()`.
+3. Add a blank import to `modules/all/all.go`.
+4. Add fixture-based tests under `modules/<name>/testdata/`.
+
+## Core data model
+
+```
+Inventory
+ ├─ Defaults (timeout, transport, credentials ref)
+ └─ Targets[]
+     ├─ Name, Kind (host|switch|cluster), Platform
+     ├─ Address, Port, Transport (local|ssh|api|kubeconfig)
+     ├─ Credentials (reference, never a secret)
+     ├─ Kubeconfig, Context (clusters)
+     ├─ Groups[], Labels{}
+     └─ Vars{} (module-specific settings)
+```
+
+Results are typed and shared by the CLI, TUI and reports:
+
+- `Facts`: module, target, timestamp, `map[string]any` data. Modules document
+  their keys; well-known keys (hostname, os, version, interfaces) are
+  normalised so reports can compare across vendors.
+- `CheckResult`: ID, module, target, status (`pass`, `warn`, `fail`,
+  `error`, `skip`), message, details.
+- `Plan` / `Change`: resource, action (create/update/delete), before, after.
+- `engine.Result`: per target and module, with facts, checks, error and
+  duration. Partial failure is normal: one unreachable switch does not fail
+  the whole run.
+
+Interfaces (`Interface`, `Neighbor`, `Node`, `Pod`…) become typed structs
+inside facts as modules mature; the generic map keeps the scaffold flexible.
+
+## Transports
+
+| Transport   | Used by                | Notes |
+|-------------|------------------------|-------|
+| `local`     | Linux (localhost)      | `sh -c` via `os/exec` |
+| `ssh`       | Linux, RouterOS        | `golang.org/x/crypto/ssh`, agent auth, known_hosts verification, connection reuse per target |
+| RouterOS API| MikroTik               | RouterOS v7 REST (`/rest/...`) over HTTPS first; SSH CLI (`/export`, `/interface print`) as fallback for v6 |
+| kubeconfig  | Kubernetes             | `client-go` with the target's kubeconfig and context; no exec transport |
+| SNMP, gNMI/NETCONF, NX-API, eAPI | later vendors | Same `Env` pattern, new transport packages |
+
+Exec transports implement:
+
+```go
+type Transport interface {
+    Run(ctx context.Context, cmd string) (Result, error)
+    Close() error
+}
+```
+
+The `fixture` transport replays recorded command output from `testdata/`, so
+every module can be tested without hardware.
+
+### SSH
+
+`transport.SSH` is a connection pool built on `golang.org/x/crypto/ssh`.
+The CLI creates one pool per run and passes `transport.NewDialer(pool)` to
+the engine.
+
+- **Reuse:** one connection per user, address and credentials reference.
+  Each `Run` is a new session on that connection, so the modules and
+  commands for a target share one handshake. Sessions per connection are
+  capped (`max_sessions`, default 8, below OpenSSH's default of 10).
+  Keepalives (default 30s) detect dead connections, and a `Run` on a dropped
+  connection redials once.
+- **Host keys:** verified against `known_hosts` (default
+  `~/.ssh/known_hosts`), never skipped. An unknown host fails with its
+  fingerprint and an `ssh-keyscan` hint; a changed key fails with a mismatch
+  error. The client only offers host key algorithms that `known_hosts` holds
+  for the host, so a server with several key types still verifies.
+- **Auth:** see Credentials. Passwords are not supported over SSH.
+- **Timeouts:** `connect_timeout` (default 10s) bounds TCP connect plus
+  handshake, and the engine's per-target context bounds everything. When a
+  context ends mid-command the session is sent `SIGKILL` and closed.
+- **Cross-platform:** the agent is `$SSH_AUTH_SOCK` on macOS and Linux, and
+  the Windows OpenSSH agent pipe `\\.\pipe\openssh-ssh-agent` on Windows
+  (or any pipe or socket named by `SSH_AUTH_SOCK`, which also covers Pageant
+  0.75+ and its OpenSSH-compatible pipe). Paths come from
+  `os.UserHomeDir`, and `~` is expanded in configured paths.
+
+Inventory settings live under `defaults.ssh`:
+
+```yaml
+defaults:
+  transport: ssh
+  ssh:
+    port: 22
+    known_hosts: [~/.ssh/known_hosts]
+    connect_timeout: 10s
+    keepalive: 30s
+    max_sessions: 8
+```
+
+`--known-hosts` and `--ssh-connect-timeout` override them for a run.
+
+Tests use `pkg/transport/sshtest`, an in-process SSH server that answers
+commands from a handler, so the SSH path is tested end to end without hosts.
+
+## CLI
+
+Built with Cobra. Global flags: `--inventory/-i` (or `NAVIGATOR_INVENTORY`),
+`--output/-o table|json|yaml`, `--concurrency`, `--timeout`.
+
+Targeting flags on every command that touches targets: `--target/-t name`
+(repeatable), `--group/-g`, `--selector/-l key=value,...`, `--module/-m`.
+
+```
+nav version
+nav modules list
+nav inventory list   [-l role=leaf]
+nav collect          [-g lab] [-m linux]
+nav check            [-l site=dc1]          # exit 2 on fail/error
+nav discover         (planned)
+nav plan / apply     (planned)
+nav diff / baseline  (planned)
+nav report           (planned: markdown, html)
+nav tui              (planned)
+nav completion       bash|zsh|fish|powershell
+```
+
+Exit codes: `0` success, `1` usage or runtime error, `2` one or more checks
+failed or a target errored.
+
+## TUI
+
+Built with Bubble Tea, Bubbles and Lip Gloss, in `internal/tui`. It calls the
+same `engine` and `inventory` packages as the CLI. Planned views:
+
+- Inventory tree (groups → targets) with label filtering.
+- Target detail: facts, checks, interfaces, config.
+- Check results across targets with status filtering.
+- Diff view for plans and drift, with apply behind a confirmation.
+- Report preview and export.
+
+Each TUI action shows the equivalent CLI command, which keeps the two in sync
+and teaches scripting.
+
+## Inventory and targeting
+
+The inventory is a YAML file (`navigator.yaml` by default). Targets have
+groups and labels; selectors match labels with AND semantics
+(`role=leaf,site=dc1`). Discovery (Kubernetes nodes, LLDP neighbours from
+RouterOS) can propose new targets, written to the inventory only on request.
+Network scanning, discovery and topology maps are designed in
+[network-discovery.md](network-discovery.md).
+
+See `examples/inventory.yaml`.
+
+## Credentials
+
+Secrets never live in the inventory. `credentials` is a reference resolved at
+run time:
+
+- Empty (the default for SSH): keys from the SSH agent, then the default
+  identity files (`~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`).
+- `agent`: SSH agent keys only.
+- `file:<path>`: one SSH private key file. Passphrase-protected keys are
+  rejected with a hint to load them into the agent instead, because Navigator
+  never prompts or stores passphrases.
+- `keyring:<name>` via the OS keyring (`github.com/zalando/go-keyring`), for
+  API transports (later).
+- `env:<VAR>` for CI, for API transports (later).
+- `vault:<path>` for HashiCorp Vault (later).
+
+The SSH transport accepts only the first three and reports any other
+reference as unsupported.
+
+Kubernetes uses whatever auth the kubeconfig context defines.
+
+## Concurrency and timeouts
+
+The engine fans out over `targets × modules` with a bounded worker pool
+(`--concurrency`, default 8) and a per-target timeout (`--timeout`, default
+30s) through `context.Context`. Results stream back and are sorted by target
+and module for stable output. Errors are captured per result, never abort the
+run, and are summarised at the end.
+
+## Config safety
+
+Apply is always a two-step flow:
+
+1. **Plan:** the module reads current state and produces a `Plan` with a
+   human-readable diff. `nav plan` stops here (dry run).
+2. **Apply:** take a backup (RouterOS `/export`, Kubernetes object YAML,
+   Linux file copies), apply, verify, and roll back automatically if verify
+   fails. RouterOS also supports safe mode, so a lost session reverts changes.
+
+Every apply writes an audit entry (who, when, target, plan hash, result) to
+`~/.local/state/navigator/audit.log` as JSON lines. Backups go to
+`~/.local/state/navigator/backups/<target>/<timestamp>`.
+
+## Output and reports
+
+`pkg/output` renders any result as a table (`text/tabwriter`), JSON or YAML.
+Table output is for people; JSON and YAML are stable for scripts and CI.
+Reports (`nav report`) render collected facts and check results to
+Markdown and HTML through `text/template` and `html/template`.
+
+## Baselines and drift
+
+`nav baseline save` stores facts and config for selected targets as a
+named snapshot. `nav diff --baseline <name>` collects again and shows
+what changed, with ignore rules for volatile keys (uptime, counters). The
+same diff engine powers plan output.
+
+## Testing
+
+- Unit tests per package with the standard library `testing` package.
+- Module tests use `pkg/transport/fixture` with recorded output in
+  `testdata/`, and later `client-go`'s fake clientset and an `httptest`
+  RouterOS REST server.
+- CLI smoke tests run the Cobra root command against example inventories.
+- Optional integration tests (build tag `integration`) against a kind cluster
+  and a RouterOS CHR VM.
+
+## Tooling and packaging
+
+- `make build | test | lint | fmt | tidy`.
+- `golangci-lint` v2 config in `.golangci.yml`.
+- GitHub Actions CI on pushes and pull requests to `develop` and `main`:
+  tests on Ubuntu, macOS and Windows, cross-builds for every release
+  platform, and lint for each target OS.
+- Versioning through `-ldflags` into `internal/version`; semver tags.
+- goreleaser for Linux, macOS and Windows (amd64, arm64): tar.gz archives,
+  zip on Windows, and checksums.
+- Shell completion through Cobra's `completion` command.
+
+## MVP roadmap
+
+| Step | Scope | Status |
+|------|-------|--------|
+| 1 | Core module interfaces and registry | scaffolded |
+| 2 | Inventory model, loader, selectors | scaffolded |
+| 3 | Engine fan-out with timeouts and partial failure | scaffolded |
+| 4 | Local exec transport and fixture transport | scaffolded |
+| 5 | Linux diagnostic module (collect and check) | scaffolded, working over local |
+| 6 | CLI with table/JSON/YAML output | scaffolded |
+| 7 | SSH transport with agent and known_hosts | done |
+| 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | next |
+| 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
+| 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks; see [network-discovery.md](network-discovery.md) | planned |
+| 11 | Basic TUI: inventory, check results and map tree views | planned |
+| 12 | Network sweep (`nav scan`), MNDP listener, crawl with scope, inventory proposals (`nav discover --write`) | planned |
+| 13 | Plan/apply with backup, rollback and audit log | planned |
+| 14 | Baselines, drift and reports (adds `nav map diff`) | planned |
+| 15 | goreleaser, completions, docs | planned |

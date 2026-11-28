@@ -1,0 +1,53 @@
+# Example Navigator inventory. Secrets never go here: "credentials" is a
+# reference resolved at run time. SSH uses the agent (or default key files)
+# when credentials is empty, "agent" for agent only, or "file:<key path>".
+defaults:
+  transport: ssh
+  user: admin
+  timeout: 30s
+  ssh:
+    known_hosts: [~/.ssh/known_hosts]
+    connect_timeout: 10s
+
+targets:
+  - name: localhost
+    kind: host
+    platform: linux
+    transport: local
+    groups: [lab]
+    labels: {site: home, role: workstation}
+
+  - name: web-1
+    kind: host
+    platform: linux
+    address: 10.0.10.11
+    groups: [web, lab]
+    labels: {site: dc1, role: web}
+    credentials: file:~/.ssh/navigator_ed25519
+    vars:
+      mem_warn_pct: 15
+
+  - name: sw-core-1
+    kind: switch
+    platform: routeros
+    address: 10.0.0.2
+    transport: api
+    credentials: keyring:sw-core
+    groups: [core]
+    labels: {site: dc1, role: core}
+
+  - name: sw-leaf-1
+    kind: switch
+    platform: routeros
+    address: 10.0.0.11
+    credentials: env:ROUTEROS_PASSWORD
+    groups: [leaf]
+    labels: {site: dc1, role: leaf}
+
+  - name: k8s-prod
+    kind: cluster
+    platform: kubernetes
+    transport: kubeconfig
+    kubeconfig: ~/.kube/config
+    context: prod
+    labels: {site: dc1, env: prod}
