@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -46,46 +47,74 @@ collect and check run from the TUI.`,
   nav tui -i examples/inventory.yaml --network lab`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inv, targets, err := o.selectInventory(&rf.sel)
-			if err != nil {
-				return err
-			}
-			for _, m := range rf.modules {
-				if _, ok := o.reg.Get(m); !ok {
-					return fmt.Errorf("unknown module %q", m)
+			stderr, log := cmd.ErrOrStderr(), o.log
+			for {
+				err := o.runTUIOnce(cmd, rf, network, ascii)
+				if !errors.Is(err, tui.ErrSetup) {
+					return err
 				}
+				// w in the TUI: the wizard gets the terminal, then the
+				// TUI opens again on the site it set up or changed.
+				o.prompt, o.stderr, o.log = nil, stderr, log
+				sc, err := o.currentScope()
+				if err != nil {
+					return err
+				}
+				f := &initFlags{}
+				if sc.Default() {
+					err = o.runInit(cmd, f, "")
+				} else {
+					err = o.runEdit(cmd, f, sc.Project, sc.Site)
+				}
+				if err != nil && !errors.Is(err, errAborted) {
+					return err
+				}
+				o.scope = nil
 			}
-			path := o.inventoryFile()
-			// The TUI owns the terminal: prompts go through it, and notes
-			// and logs that would print over it are dropped (results
-			// carry the errors).
-			prompter := tui.NewPrompter()
-			o.prompt = prompter.Ask
-			o.stderr = io.Discard
-			o.log = slog.New(slog.DiscardHandler)
-			b := &tuiBackend{o: o, rf: rf, inv: inv, timeoutSet: cmd.Flags().Changed("timeout")}
-			sc, err := o.currentScope()
-			if err != nil {
-				return err
-			}
-			return runTUI(cmd.Context(), tui.Config{
-				Backend:       b,
-				Targets:       targets,
-				InventoryPath: path,
-				InventoryFlag: o.inventoryPath,
-				Networks:      networks(inv, network),
-				Network:       network,
-				ASCII:         ascii,
-				Prompter:      prompter,
-				Scope:         sc.Label(),
-				Drift:         b,
-			})
 		},
 	}
 	rf.register(cmd)
 	cmd.Flags().StringVar(&network, "network", "default", "network whose saved map the Map view shows first")
 	cmd.Flags().BoolVar(&ascii, "ascii", false, "draw the map tree with ASCII only")
 	return cmd
+}
+
+// runTUIOnce loads the inventory and runs the TUI until it quits.
+func (o *options) runTUIOnce(cmd *cobra.Command, rf *runFlags, network string, ascii bool) error {
+	inv, targets, err := o.selectInventory(&rf.sel)
+	if err != nil {
+		return err
+	}
+	for _, m := range rf.modules {
+		if _, ok := o.reg.Get(m); !ok {
+			return fmt.Errorf("unknown module %q", m)
+		}
+	}
+	path := o.inventoryFile()
+	// The TUI owns the terminal: prompts go through it, and notes
+	// and logs that would print over it are dropped (results
+	// carry the errors).
+	prompter := tui.NewPrompter()
+	o.prompt = prompter.Ask
+	o.stderr = io.Discard
+	o.log = slog.New(slog.DiscardHandler)
+	b := &tuiBackend{o: o, rf: rf, inv: inv, timeoutSet: cmd.Flags().Changed("timeout")}
+	sc, err := o.currentScope()
+	if err != nil {
+		return err
+	}
+	return runTUI(cmd.Context(), tui.Config{
+		Backend:       b,
+		Targets:       targets,
+		InventoryPath: path,
+		InventoryFlag: o.inventoryPath,
+		Networks:      networks(inv, network),
+		Network:       network,
+		ASCII:         ascii,
+		Prompter:      prompter,
+		Scope:         sc.Label(),
+		Drift:         b,
+	})
 }
 
 // networks lists "default", the inventory's discovery networks and any

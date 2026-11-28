@@ -63,6 +63,10 @@ type Config struct {
 	Prompter *Prompter
 }
 
+// ErrSetup is returned by Run when the user pressed w: the caller runs
+// the nav init wizard, then may start the TUI again.
+var ErrSetup = errors.New("open the setup wizard")
+
 // ErrCancelled is returned to a password prompt the user dismissed, or
 // that was still open when the TUI quit.
 var ErrCancelled = errors.New("password prompt cancelled")

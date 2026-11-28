@@ -56,6 +56,8 @@ Kubernetes is a registered stub. Apply and reports come later.
 
 ```sh
 make build
+./bin/nav init                        # guided setup: project, site, ranges, logins, sweep, day0 baseline
+./bin/nav init --edit                 # change the current site the same way
 ./bin/nav modules list
 ./bin/nav check                       # no inventory: checks localhost
 ./bin/nav collect -o json
@@ -74,6 +76,37 @@ make build
 ./bin/nav baseline save golden        # record config, facts, checks and maps
 ./bin/nav diff golden                 # what changed since; exit 2 on drift
 ```
+
+### Guided setup: nav init
+
+`nav init` sets up a site step by step instead of many single commands:
+
+1. the project (customer) and site, and where nav keeps their data;
+2. the networks to sweep: this machine's subnets to tick (none is ticked
+   when it is on several networks) or ranges to type;
+3. the kinds of devices there, one per module that offers it (Linux,
+   MikroTik RouterOS, switches over SNMP). Each asks once how nav logs in
+   to all devices of that kind and becomes an access profile. Secrets are
+   written only as references; a keyring password can be stored right away
+   in the project's own keyring service;
+4. a cautious sweep (no logins), a table of what it found to keep or drop,
+   and the SSH host keys to trust in the site's own known_hosts;
+5. the site's `navigator.yaml` with every option listed (unused ones
+   commented out), then a first read-only collect and check saved as the
+   baseline `day0`.
+
+`nav init --edit` (also `nav project edit`, `nav site edit`, or `w` in the
+TUI) changes an existing site: add, change or remove device types and
+their logins, change the ranges, sweep again and review what is new or
+gone, add or remove targets, trust host keys, add or remove sites. Only the
+lines that change are rewritten, so comments and hand edits stay, and the
+diff is shown before anything is saved.
+
+`--save-answers file.yaml` records the choices (references only) and
+`--answers file.yaml` replays them without a terminal; with `--edit` an
+answers file applies just what it sets. See
+[examples/init-answers.yaml](examples/init-answers.yaml). `--accessible`
+asks line by line for screen readers and simple terminals.
 
 ### Projects, sites and baselines
 
@@ -210,3 +243,7 @@ Work happens on `develop`; pull requests target `develop`.
 2. Call `module.Register(New())` in `init()`.
 3. Blank-import it in `modules/all/all.go`.
 4. Test it with `pkg/transport/fixture` and recorded output in `testdata/`.
+5. To appear in `nav init`, implement `module.SetupProvider`: a
+   `SetupSpec` with the device type, the platforms it claims from a sweep,
+   its access profile match and the questions that fill the profile. The
+   wizard asks them; nothing in it names a module.

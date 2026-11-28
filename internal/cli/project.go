@@ -236,7 +236,7 @@ outside the state directory, for example on an encrypted volume.`,
 	}
 	remove.Flags().BoolVar(&yes, "yes", false, "delete without stopping to warn")
 
-	cmd.AddCommand(list, addCmd, use, show, remove)
+	cmd.AddCommand(list, addCmd, use, show, remove, editCmd(o, "edit [<name>]", "Change a project's site step by step (nav init --edit)", false))
 	return cmd
 }
 
@@ -395,7 +395,7 @@ func newSiteCmd(o *options) *cobra.Command {
 	}
 	remove.Flags().BoolVar(&yes, "yes", false, "delete without stopping to warn")
 
-	cmd.AddCommand(list, addCmd, use, def, remove)
+	cmd.AddCommand(list, addCmd, use, def, remove, editCmd(o, "edit [<name>]", "Change a site step by step (nav init --edit)", true))
 	return cmd
 }
 

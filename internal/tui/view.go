@@ -154,7 +154,7 @@ func (m Model) footer() string {
 }
 
 func (m Model) keyHelp() string {
-	common := "1-5/tab views · c/C collect · r/R check · ? help · q quit"
+	common := "1-5/tab views · c/C collect · r/R check · w setup · ? help · q quit"
 	switch m.tab {
 	case tabChecks:
 		return "j/k move · s status · t this target · " + common
@@ -578,6 +578,8 @@ from the latest saved snapshot, and Drift compares saved baselines.
   v, n, H, u        Map: tree/links/findings, next network, list hosts, reload
   enter, d, u       Drift: diff the baseline with the saved runs / the
                     targets now (read-only), reload the baselines
+  w                 set up or change this site step by step (nav init);
+                    the TUI closes, and opens again when it is done
   ?                 this help (any key closes it)
   q, ctrl+c         quit
 
