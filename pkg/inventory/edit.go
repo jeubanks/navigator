@@ -127,11 +127,24 @@ func renderTarget(t Target, comments []string, indent string) string {
 		b.WriteString(in + "port: " + fmt.Sprint(t.Port) + "\n")
 	}
 	field("transport", t.Transport)
+	if len(t.Access) > 0 {
+		as := make([]string, len(t.Access))
+		for i, a := range t.Access {
+			as[i] = scalar(a)
+		}
+		b.WriteString(in + "access: [" + strings.Join(as, ", ") + "]\n")
+	}
 	field("user", t.User)
-	if t.Credentials != "" {
+	switch o := t.Origins["credentials"]; {
+	case t.Credentials != "":
 		field("credentials", t.Credentials)
-	} else {
+	case strings.HasPrefix(o, "access "):
+		b.WriteString(in + "# credentials: from " + o + "\n")
+	default:
 		b.WriteString(in + "# credentials: keyring:<name>   # nav has not logged in; set before use\n")
+	}
+	if t.BecomeCredentials != "" {
+		field("become_credentials", t.BecomeCredentials)
 	}
 	if len(t.Groups) > 0 {
 		gs := make([]string, len(t.Groups))

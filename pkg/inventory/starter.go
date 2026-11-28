@@ -76,6 +76,38 @@ defaults:
   #   keepalive: 30s                 # negative turns keepalives off
   #   max_sessions: 8                # concurrent commands per connection
 
+# Access profiles: set each device type's login once. For every value,
+# highest first: the target's own field, profiles it names in access:,
+# profiles matched by group or label, by platform, by kind, then defaults.
+# nav inventory show <target> prints where each value came from. With
+# discover: true nav discover may log in to new devices with the profile,
+# and --write leaves out what the profile supplies. SNMP targets take
+# logins only from profiles with transport: snmp.
+# access:
+#   linux:
+#     match: {platform: linux}       # kind, platform, groups (any), labels (all)
+#     user: admin
+#     credentials: agent
+#     become_credentials: password   # sudo: password, keyring:<name>, env:<VAR> or ssh
+#     # discover: false
+#     # port: 22
+#     # timeout: 30s
+#     # vars: {sudo: true}
+#   routeros:
+#     match: {platform: routeros}
+#     transport: ssh                 # set = applies only to targets with this transport
+#     user: admin
+#     credentials: file:~/.ssh/id_ed25519
+#     discover: true
+#   snmp:
+#     match: {platform: snmp}
+#     transport: snmp
+#     credentials: keyring:snmp-ro   # the v2c community, a reference
+#     vars: {snmp_version: 2c}
+#   breakglass:                      # no match: only for targets with access: [breakglass]
+#     user: root
+#     credentials: password
+
 # Targets nav discover proposed. Check each one, set its user and
 # credentials, then run nav check. Every target option, with defaults:
 #
@@ -88,6 +120,8 @@ defaults:
 #     user: admin
 #     credentials: keyring:<name>    # over snmp: the v2c community or v3 auth password
 #     become_credentials: password   # Linux sudo: password, keyring:<name> or ssh
+#     access: [breakglass]           # access profiles by name, above the matched ones
+#     timeout: 30s                   # whole run on this target; --timeout wins
 #     kubeconfig: ~/.kube/config     # kubernetes only
 #     context: prod
 #     groups: [lab]
@@ -140,12 +174,13 @@ discovery:
 %s
       # timing: %s                   # cautious, balanced or aggressive
       # depth: 3                     # neighbour hops
-  # Tried in order on a device that is not in targets. Without an entry for
-  # its platform nav never logs in to it (or sends it SNMP); it is only
-  # proposed. A bare string is a credential reference; user and transport
-  # default to defaults above.
+  # Tried in order on a device that is not in targets, after the access
+  # profiles with discover: true that match it. Without either nav never
+  # logs in to it (or sends it SNMP); it is only proposed. A bare string is
+  # a credential reference, access:<name> a profile; the rest comes from
+  # matching profiles, then defaults above.
   # credentials:
-  #   routeros: [keyring:mikrotik-ro, {user: nav-ro, credentials: "file:~/.ssh/id_ed25519"}]
+  #   routeros: [access:routeros, keyring:mikrotik-ro, {user: nav-ro, credentials: "file:~/.ssh/id_ed25519"}]
   #   linux: [agent]
   #   snmp: [keyring:snmp-ro]        # v2c communities for the sweep's sysDescr probe and SNMP mapping
   # ignore:                          # never contacted or proposed

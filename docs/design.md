@@ -273,6 +273,65 @@ Network scanning, discovery and topology maps are designed in
 
 See `examples/inventory.yaml`.
 
+### Access profiles
+
+Sites mostly reach every device of one type the same way, so how nav
+logs in is set once per device type in named access profiles under
+`access:`, not on every target:
+
+```yaml
+access:
+  linux:
+    match: {platform: linux}        # kind, platform, groups (any), labels (all)
+    user: ops
+    credentials: agent
+    become_credentials: keyring:ops-sudo
+  routeros:
+    match: {platform: routeros}
+    transport: ssh                  # binds: applies only to ssh targets
+    user: nav-ro
+    credentials: file:~/.ssh/nav
+    discover: true                  # nav discover may log in with it
+  snmp-ro:
+    match: {platform: snmp}
+    transport: snmp
+    credentials: keyring:snmp-ro    # the community, a reference
+    vars: {snmp_version: 2c}
+```
+
+A profile sets any of `transport`, `port`, `user`, `credentials`,
+`become_credentials`, `timeout`, `kubeconfig`, `context` and `vars`
+(merged key by key). For each value, highest first: the target's own
+field, profiles the target names in `access: [name...]`, profiles matched
+by group or label, by platform, by kind, then `defaults`. Two profiles of
+one rank that set a value differently are an error naming both, except
+`transport`, where the profile for `defaults.transport` wins (so
+`routeros` over ssh and `routeros-api` over api can sit side by side and a
+target picks api with `transport: api`). A profile with `transport` set
+applies only to targets with that transport.
+
+Safety rules carry over: secrets in profiles must be references (a value
+that is not `agent`, `password`, `file:`, `keyring:` or `env:` is refused
+at load), and an SNMP target takes `user`, `port`, `credentials` and
+`*_credentials` vars only from itself and from profiles whose transport is
+`snmp`, never from `defaults` or other profiles, so an SSH password never
+goes out as a community.
+
+`nav inventory show [target...]` prints every effective value with where
+it came from (`target`, `defaults`, or `access <name> (<why it matched>)`),
+the TUI's inventory detail shows the same next to each value, and
+`nav inventory access` lists the profiles with the targets each applies to.
+
+Discovery uses the same profiles. A profile with `discover: true` is tried
+on new devices its match selects, before that platform's
+`discovery.credentials` (which may also name profiles as `access:<name>`);
+SNMP profiles with `discover: true` (v1/v2c) feed the sweep's sysDescr
+probe. A profile without `discover: true` never logs in to a device that is
+not in the inventory. `nav discover --write` writes only what the profiles
+and defaults would not supply: a device mapped with a profile that matches
+it anyway gets no login fields, only a `# credentials: from access <name>`
+comment.
+
 ## Credentials
 
 Secrets never live in the inventory. `credentials` is a reference resolved at
@@ -296,7 +355,7 @@ run time:
 - `env:<VAR>` for CI, for API transports (later).
 - `vault:<path>` for HashiCorp Vault (later).
 
-`become_credentials` (per target or in `defaults`) says where the sudo
+`become_credentials` (per target, in an access profile or in `defaults`) says where the sudo
 password comes from when a module needs root, with the same sources:
 `password` (prompt, or `-K/--ask-become-pass` for every selected SSH
 target), `keyring:<name>`, or `ssh` to reuse the login password (only when

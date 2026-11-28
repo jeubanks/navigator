@@ -252,6 +252,12 @@ type Proposal struct {
 	Mapped bool `json:"mapped" yaml:"mapped"`
 	// Reason says why nav did not map it, when it did not.
 	Reason string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	// Login is what nav logged in with, when it mapped the device.
+	Login string `json:"login,omitempty" yaml:"login,omitempty"`
+	// Entry is the target as nav discover --write writes it: only what
+	// the access profiles and defaults do not already supply. Empty
+	// means Target.
+	Entry *inventory.Target `json:"-" yaml:"-"`
 }
 
 // Planner decides what a crawl round does with its candidates.
@@ -302,9 +308,9 @@ func (p *Planner) Plan(cands []Candidate) Plan {
 			continue
 		}
 		t := p.target(c, addr)
-		logins := p.logins(c)
+		logins := p.logins(c, t)
 		if len(logins) == 0 || p.Mapped[t.Name] {
-			out.Proposals = append(out.Proposals, Proposal{Target: t, Candidate: c, Reason: "no discovery.credentials for " + c.Platform})
+			out.Proposals = append(out.Proposals, Proposal{Target: t, Candidate: c, Reason: "no discovery.credentials or discover: true access profile for " + c.Platform})
 			continue
 		}
 		cc := c
@@ -348,25 +354,43 @@ func Candidates(hosts []Host, obs []*topology.Observations) []Candidate {
 	return out
 }
 
-// logins are the discovery credentials to try on c, in order: the ones
-// for its platform, then for a switch or router the SNMP community a
-// sweep already got an answer with.
-func (p *Planner) logins(c Candidate) []inventory.Login {
-	snmpLogin := inventory.Login{Credentials: c.SNMP, Transport: "snmp"}
+// logins are the logins to try on c (proposed as t), in order: the
+// access profiles with discover: true that match it, its platform's
+// discovery.credentials, then for a switch or router the SNMP community
+// a sweep already got an answer with.
+func (p *Planner) logins(c Candidate, t inventory.Target) []inventory.Login {
+	inv := p.Inventory
+	snmpLogin := func(ref string) inventory.Login {
+		refs, names := inv.SNMPDiscoverRefs()
+		if i := slices.Index(refs, ref); i >= 0 {
+			return inventory.Login{Access: names[i], Transport: "snmp"}
+		}
+		return inventory.Login{Credentials: ref, Transport: "snmp"}
+	}
+	var out []inventory.Login
 	if c.Platform == "snmp" {
 		if c.SNMP != "" {
-			return []inventory.Login{snmpLogin}
+			return []inventory.Login{snmpLogin(c.SNMP)}
 		}
-		var out []inventory.Login
-		for _, l := range p.Inventory.Discovery.Credentials["snmp"] {
+		for _, n := range inv.DiscoverProfiles(t) {
+			if inv.Access[n].Transport == "snmp" {
+				out = append(out, inventory.Login{Access: n, Transport: "snmp"})
+			}
+		}
+		for _, l := range inv.Discovery.Credentials["snmp"] {
 			l.Transport = "snmp"
 			out = append(out, l)
 		}
 		return out
 	}
-	out := slices.Clone(p.Inventory.Discovery.Credentials[c.Platform])
+	for _, n := range inv.DiscoverProfiles(t) {
+		if inv.Access[n].Transport != "snmp" {
+			out = append(out, inventory.Login{Access: n})
+		}
+	}
+	out = append(out, inv.Discovery.Credentials[c.Platform]...)
 	if c.SNMP != "" && c.Kind == inventory.KindSwitch {
-		out = append(out, snmpLogin)
+		out = append(out, snmpLogin(c.SNMP))
 	}
 	return out
 }

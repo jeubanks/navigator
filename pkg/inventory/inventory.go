@@ -63,6 +63,17 @@ type Target struct {
 
 	// Vars holds module-specific settings.
 	Vars map[string]any `json:"vars,omitempty" yaml:"vars,omitempty"`
+
+	// Access names access profiles (under access) for this target, above
+	// the ones that match it automatically.
+	Access StringList `json:"access,omitempty" yaml:"access,omitempty"`
+	// Timeout bounds the whole run on this target. --timeout wins over it.
+	Timeout time.Duration `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+
+	// Origins says where each resolved value came from ("target",
+	// "defaults", "access <profile> (<why>)"), keyed by field name and
+	// vars.<key>. Set by Parse; never read from the file.
+	Origins map[string]string `json:"origins,omitempty" yaml:"-"`
 }
 
 // InGroup reports whether the target belongs to group g.
@@ -104,9 +115,12 @@ type SSHSettings struct {
 
 // Inventory is the parsed inventory file.
 type Inventory struct {
-	Defaults  Defaults  `json:"defaults" yaml:"defaults"`
-	Targets   []Target  `json:"targets" yaml:"targets"`
-	Discovery Discovery `json:"discovery,omitempty" yaml:"discovery,omitempty"`
+	Defaults Defaults `json:"defaults" yaml:"defaults"`
+	// Access holds named access profiles: transport, user, credentials
+	// and module settings shared by every target a profile matches.
+	Access    map[string]Profile `json:"access,omitempty" yaml:"access,omitempty"`
+	Targets   []Target           `json:"targets" yaml:"targets"`
+	Discovery Discovery          `json:"discovery,omitempty" yaml:"discovery,omitempty"`
 }
 
 // Discovery holds the optional settings of nav discover.
@@ -138,18 +152,38 @@ type Network struct {
 	Timing string `json:"timing,omitempty" yaml:"timing,omitempty"`
 }
 
-// Login is one way to log in to a discovered device: a credential
-// reference, and optionally the user and transport (default: the
-// inventory defaults). In YAML a bare string is a credential reference.
+// Login is one way to log in to a discovered device: an access profile,
+// or a credential reference with optionally the user and transport
+// (the rest comes from the profiles that match the device, then the
+// defaults). In YAML a bare string is a credential reference, and
+// "access:<name>" names a profile.
 type Login struct {
+	Access      string `json:"access,omitempty" yaml:"access,omitempty"`
 	User        string `json:"user,omitempty" yaml:"user,omitempty"`
 	Credentials string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 	Transport   string `json:"transport,omitempty" yaml:"transport,omitempty"`
 }
 
-// UnmarshalYAML accepts a bare credential reference or a mapping.
+// String names the login without any secret: the profile or the
+// credential reference.
+func (l Login) String() string {
+	if l.Access != "" {
+		return "access " + l.Access
+	}
+	if l.User != "" {
+		return l.User + " with " + l.Credentials
+	}
+	return l.Credentials
+}
+
+// UnmarshalYAML accepts a bare credential reference, access:<name> or a
+// mapping.
 func (l *Login) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
+		if name, ok := strings.CutPrefix(n.Value, "access:"); ok {
+			l.Access = name
+			return nil
+		}
 		l.Credentials = n.Value
 		return nil
 	}
@@ -175,7 +209,12 @@ func Parse(b []byte) (*Inventory, error) {
 	if err := inv.validate(); err != nil {
 		return nil, err
 	}
-	inv.applyDefaults()
+	if err := inv.validateAccess(); err != nil {
+		return nil, err
+	}
+	if err := inv.applyDefaults(); err != nil {
+		return nil, err
+	}
 	if err := inv.validateTransports(); err != nil {
 		return nil, err
 	}
@@ -207,6 +246,12 @@ func (inv *Inventory) validate() error {
 	}
 	for p, ls := range inv.Discovery.Credentials {
 		for _, l := range ls {
+			if l.Access != "" {
+				if _, ok := inv.Access[l.Access]; !ok {
+					return fmt.Errorf("inventory: discovery.credentials.%s: access profile %q is not defined under access", p, l.Access)
+				}
+				continue
+			}
 			if l.Credentials == "" && l.User == "" {
 				return fmt.Errorf("inventory: discovery.credentials.%s has an empty entry", p)
 			}
@@ -241,31 +286,17 @@ func (inv *Inventory) validateTransports() error {
 	return nil
 }
 
-func (inv *Inventory) applyDefaults() {
+// applyDefaults resolves every target against the access profiles and
+// the defaults (see Resolve).
+func (inv *Inventory) applyDefaults() error {
 	for i := range inv.Targets {
-		t := &inv.Targets[i]
-		if t.Transport == "" && t.Platform == "snmp" {
-			t.Transport = "snmp"
+		t, err := inv.Resolve(inv.Targets[i])
+		if err != nil {
+			return err
 		}
-		if t.Transport == "" {
-			t.Transport = inv.Defaults.Transport
-		}
-		if t.Transport == "snmp" {
-			// Default credentials are for SSH. Sent as an SNMP community
-			// they would cross the network in clear text, so SNMP
-			// targets name their own.
-			continue
-		}
-		if t.User == "" {
-			t.User = inv.Defaults.User
-		}
-		if t.Credentials == "" {
-			t.Credentials = inv.Defaults.Credentials
-		}
-		if t.BecomeCredentials == "" {
-			t.BecomeCredentials = inv.Defaults.BecomeCredentials
-		}
+		inv.Targets[i] = t
 	}
+	return nil
 }
 
 // Groups returns every group name used in the inventory, sorted.

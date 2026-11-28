@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
 	"github.com/jeubanks/navigator/pkg/output"
 	"github.com/jeubanks/navigator/pkg/topology"
@@ -257,28 +258,49 @@ func (m Model) inventoryDetail() string {
 	if t.Port != 0 {
 		port = fmt.Sprint(t.Port)
 	}
+	from := func(field, v string) string {
+		if v == "" || v == "-" {
+			return dash(v)
+		}
+		if o := t.Origins[field]; o != "" && o != inventory.OriginTarget {
+			return v + "  " + styleDim.Render("← "+o)
+		}
+		return v
+	}
+	timeout := ""
+	if t.Timeout != 0 {
+		timeout = t.Timeout.String()
+	}
 	kv(&b, [][2]string{
 		{"kind", string(t.Kind)},
 		{"platform", dash(t.Platform)},
 		{"address", dash(t.Address)},
-		{"port", dash(port)},
-		{"transport", dash(t.Transport)},
-		{"user", dash(t.User)},
-		{"credentials", dash(t.Credentials)},
-		{"become", dash(t.BecomeCredentials)},
+		{"port", from("port", port)},
+		{"transport", from("transport", t.Transport)},
+		{"user", from("user", t.User)},
+		{"credentials", from("credentials", t.Credentials)},
+		{"become", from("become_credentials", t.BecomeCredentials)},
+		{"timeout", from("timeout", timeout)},
+		{"access", dash(strings.Join(t.Access, ", "))},
 		{"groups", dash(strings.Join(t.Groups, ", "))},
 		{"labels", dash(labels(t.Labels))},
 	})
 	if t.Kubeconfig != "" || t.Context != "" {
-		kv(&b, [][2]string{{"kubeconfig", dash(t.Kubeconfig)}, {"context", dash(t.Context)}})
+		kv(&b, [][2]string{{"kubeconfig", from("kubeconfig", t.Kubeconfig)}, {"context", from("context", t.Context)}})
 	}
 	if len(t.Vars) > 0 {
 		b.WriteString("\n" + styleHead.Render("vars") + "\n")
-		y, err := yaml.Marshal(t.Vars)
-		if err == nil {
-			for _, l := range strings.Split(strings.TrimRight(string(y), "\n"), "\n") {
-				b.WriteString("  " + l + "\n")
+		keys := make([]string, 0, len(t.Vars))
+		for k := range t.Vars {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			y, err := yaml.Marshal(map[string]any{k: t.Vars[k]})
+			if err != nil {
+				continue
 			}
+			b.WriteString("  " + from("vars."+k, strings.TrimSpace(string(y))) + "\n")
 		}
 	}
 	b.WriteString("\n" + styleHead.Render("modules") + "\n")
