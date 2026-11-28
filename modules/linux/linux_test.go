@@ -52,13 +52,13 @@ func TestCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(checks) != 4 {
+	if len(checks) != 7 {
 		t.Fatalf("got %d checks", len(checks))
 	}
 	// This fixture has no df or systemctl output, so those checks skip.
 	for _, c := range checks {
 		want := module.StatusPass
-		if c.ID == "linux.filesystems" || c.ID == "linux.services" {
+		if c.ID != "linux.load" && c.ID != "linux.memory" {
 			want = module.StatusSkip
 		}
 		if c.Status != want {

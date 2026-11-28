@@ -13,6 +13,8 @@ import (
 
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/netcheck"
+	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/transport"
 )
 
@@ -101,17 +103,33 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		return nil, err
 	}
 	r := newRunner(ctx, tr)
-	r.prefetch(append([]string{CmdDf, CmdDfInodes, CmdMounts, CmdServices}, coreCommands...)...)
+	sudo := boolVar(env.Target.Vars, "sudo") || env.Target.BecomeCredentials != ""
+	wrap := func(cmd string) string {
+		if sudo && sudoCommands[cmd] {
+			return sudoPrefix + cmd
+		}
+		return cmd
+	}
+	units := parseUnits(r.get(CmdUnits))
+	r.prefetch(append(append([]string{CmdDf, CmdDfInodes, CmdMounts, CmdServices, CmdBonding}, coreCommands...), routingCommands(units, wrap)...)...)
 	s, err := gather(r)
 	if err != nil {
 		return nil, err
 	}
 	vars := env.Target.Vars
+	rt := gatherRouting(r, &extended{data: map[string]any{}, unavailable: map[string]string{}}, units, wrap, nil)
+	var lags []topology.LAG
+	if out, err := r.ok(CmdBonding); err == nil {
+		lags = parseProcBonding(out)
+	}
 	return []module.CheckResult{
 		checkLoad(s, floatVar(vars, "load_warn_per_cpu", defaultLoadWarnPerCPU)),
 		checkMemory(s, floatVar(vars, "mem_warn_pct", defaultMemWarnPct), floatVar(vars, "mem_fail_pct", defaultMemFailPct)),
 		checkFilesystems(r, floatVar(vars, "fs_warn_pct", defaultFSWarnPct), floatVar(vars, "fs_fail_pct", defaultFSFailPct)),
 		checkServices(r),
+		netcheck.BGP("linux.bgp", rt.BGP),
+		netcheck.OSPF("linux.ospf", rt.OSPF),
+		netcheck.LAGs("linux.bonds", lags),
 	}, nil
 }
 

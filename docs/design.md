@@ -46,6 +46,8 @@ pkg/engine/           concurrent fan-out of modules across targets
 pkg/transport/        exec transports (local, SSH) and the Transport interface
 pkg/transport/fixture recorded-output transport for tests
 pkg/output/           table / JSON / YAML renderers
+pkg/topology/         vendor-neutral map and routing model (observations, links, BGP, OSPF, LAGs)
+pkg/netcheck/         BGP, OSPF and bond checks over that model, shared by modules
 modules/linux/        Linux host diagnostics
 modules/mikrotik/     MikroTik RouterOS switches
 modules/kubernetes/   Kubernetes clusters
@@ -313,7 +315,8 @@ collection on a LAN host.
 | `block_devices`, `filesystems` (space, inodes, mount options) | `lsblk -J -b`, `df -PT`, `df -Pi`, `/proc/mounts` |
 | `users` (accounts in UID_MIN..UID_MAX plus root, admins in wheel/sudo, sessions) | `getent`, `/etc/login.defs`, `who` |
 | `network.interfaces` (kind, state, MTU, MAC, addresses, speed, counters) | `ip -j -d -s addr`, `/sys/class/net/*/speed` |
-| `network.bonds`, `vlans`, `bridges` | `ip -d` link info (mode, LACP rate, member MII state, VLAN id and parent) |
+| `network.bonds`, `vlans`, `bridges` | `ip -d` link info (mode, LACP rate, member MII state, VLAN id and parent), plus LACP state from `/proc/net/bonding` (member aggregated, partner system and key) |
+| `network.routing` (tables and VRFs, BGP peers, OSPF instances, areas, interfaces, neighbours) | `ip -j -d link show type vrf`; FRR through `vtysh -c 'show ... json'` or BIRD through `birdc -r` (restricted, read-only) when their unit is active |
 | `network.routes`, `default_gateways` | `ip -j route` (v4 and v6, multipath) |
 | `network.dns` | `/etc/resolv.conf`, plus `resolvectl dns` behind systemd-resolved |
 | `network.firewall` | active backend (firewalld, ufw, nftables), and its rules with root |
@@ -322,10 +325,12 @@ collection on a LAN host.
 
 Firewall rules and other users' socket owners need root. With
 `vars.sudo: true` or any `become_credentials`, those commands run through
-sudo (see Credentials). Checks: `linux.load`,
+sudo (see Credentials), and so do `vtysh` and `birdc`, which need root or
+the `frrvty`/`bird` group. Checks: `linux.load`,
 `linux.memory`, `linux.filesystems` (space or inodes over `fs_warn_pct`
-85 / `fs_fail_pct` 95, or `/`, `/var`, `/home`, `/tmp` read-only) and
-`linux.services` (warn on failed units).
+85 / `fs_fail_pct` 95, or `/`, `/var`, `/home`, `/tmp` read-only),
+`linux.services` (warn on failed units), and `linux.bgp`, `linux.ospf`
+and `linux.bonds` from `pkg/netcheck` (see the MikroTik module).
 
 Tests replay recorded output through the in-process SSH server
 (`pkg/transport/sshtest`): `modules/linux/testdata/rocky10` was recorded from
@@ -355,6 +360,9 @@ The target's `transport` picks the path:
   (unless `/ip ssh always-allow-password-login=yes`), so use the key.
 
 Menus are read one at a time to keep polling light on production switches.
+A router holding more BGP prefixes than `vars.max_routes` (default 20000)
+is read without its BGP routes, so a full-table router is never asked for
+every route; the counts still come from the sessions.
 `/system/identity` and `/system/resource` are required; every other menu is
 best effort and a missing one is listed under `unavailable`.
 
@@ -364,9 +372,13 @@ best effort and a missing one is listed under `unavailable`.
 | `model`, `serial`, `firmware` | `/system/routerboard` |
 | `health` (temperatures, fans, PSUs) | `/system/health` |
 | `interfaces` (type, MAC, MTU, running, counters, link downs, errors) | `/interface` (+ `print stats-detail` and `/interface ethernet print stats` over SSH) |
-| `bonds`, `bridges`, `bridge_ports` (PVID, STP role, HW offload), `vlans` | `/interface/bonding`, `/interface/bridge`, `/interface/bridge/port`, `/interface/bridge/vlan` |
+| `bonds` (mode, LACP rate, hash policy, members with link, aggregation and LACP partner) | `/interface/bonding`, plus `monitor-slaves ... once` over SSH on v7 |
+| `bridges`, `bridge_ports` (PVID, STP role, HW offload), `vlans` | `/interface/bridge`, `/interface/bridge/port`, `/interface/bridge/vlan` |
 | `interface_lists` | `/interface/list`, `/interface/list/member` |
-| `addresses`, `routes`, `default_gateways` | `/ip/address`, `/ip/route` |
+| `addresses`, `routes` (protocol, ECMP, table, VRF), `default_gateways` | `/ip/address`, `/ip/route`, `/ipv6/route` |
+| `routing.tables` (route and ECMP counts, VRF members) | `/routing/table`, `/ip/vrf` |
+| `routing.bgp` (AS numbers, state, uptime, prefixes received) | `/routing/bgp/connection` and `/routing/bgp/session` (v7), `/routing/bgp/peer` (v6) |
+| `routing.ospf` (instances, areas with LSA counts, interfaces, neighbours) | `/routing/ospf/instance`, `area`, `interface`, `neighbor`, `lsa` |
 | `discovery`, `neighbors` (MNDP, LLDP, CDP; one entry per neighbour with every protocol that heard it) | `/ip/neighbor/discovery-settings`, `/ip/neighbor` |
 | `bridge_hosts` (FDB), `arp` | `/interface/bridge/host`, `/ip/arp` |
 | `links` | the links this device alone supports, with confidence labels (see [network-discovery.md](network-discovery.md)) |
@@ -379,7 +391,15 @@ address become proposed switch targets). Checks: `mikrotik.cpu`,
 `temp_fail_c` 85, PSU or fan state not ok), `mikrotik.firmware`
 (RouterBOARD firmware behind RouterOS), `mikrotik.interface-errors` (errors
 over `if_error_warn_pct` 0.1% of packets), `mikrotik.discovery-on-wan` and
-`mikrotik.loop` (the device hears itself or learns its own MAC on a port).
+`mikrotik.loop` (the device hears itself or learns its own MAC on a port),
+and the shared routing checks: `mikrotik.bgp` (an enabled peer not
+established), `mikrotik.ospf` (a neighbour not Full; DROther pairs in
+2-Way pass) and `mikrotik.bonds` (a member down, a LACP member not
+aggregated, members seeing different partners, or fewer than min-links).
+RouterOS v7 does not count advertised prefixes per session, so
+`prefixes_sent` is left empty there. Routing and bond state on switch1 is
+empty, so those parsers are tested against records written from the
+RouterOS formats.
 CPU load is sampled while nav is logged in, and an SSH session costs a small
 switch CPU, so a brief spike can show as a warning.
 

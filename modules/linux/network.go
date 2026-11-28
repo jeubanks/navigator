@@ -25,10 +25,10 @@ const (
 
 	// CmdUnits reports, one line each, whether the units in watchedUnits
 	// are active. It exits non-zero when any is inactive.
-	CmdUnits = "systemctl is-active NetworkManager systemd-networkd networking firewalld ufw nftables systemd-resolved"
+	CmdUnits = "systemctl is-active NetworkManager systemd-networkd networking firewalld ufw nftables systemd-resolved frr bird"
 )
 
-var watchedUnits = []string{"NetworkManager", "systemd-networkd", "networking", "firewalld", "ufw", "nftables", "systemd-resolved"}
+var watchedUnits = []string{"NetworkManager", "systemd-networkd", "networking", "firewalld", "ufw", "nftables", "systemd-resolved", "frr", "bird"}
 
 // parseUnits maps each watched unit to whether it is active. Without
 // systemd every unit reads inactive.

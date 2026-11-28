@@ -245,9 +245,19 @@ func TestCollectDebian(t *testing.T) {
 	want(t, d, "network.bonds[bond0].miimon_ms", 100)
 	want(t, d, "network.bonds[bond0].lacp_rate", "fast")
 	want(t, d, "network.bonds[bond0].members", []map[string]any{
-		{"name": "eno1", "carrier": true, "state": "active", "mii_status": "up", "link_failures": 0},
-		{"name": "eno2", "carrier": false, "state": "backup", "mii_status": "down", "link_failures": 3},
+		{"name": "eno1", "carrier": true, "state": "active", "mii_status": "up", "link_failures": 0,
+			"aggregated": true, "partner_system": "02:00:5e:10:00:99", "partner_key": 32769, "actor_key": 15},
+		{"name": "eno2", "carrier": false, "state": "backup", "mii_status": "down", "link_failures": 3,
+			"aggregated": false, "partner_system": "00:00:00:00:00:00", "partner_key": 1, "actor_key": 15},
 	})
+	want(t, d, "network.routing.daemon", "frr")
+	rt := get(t, d, "network.routing").(map[string]any)
+	if bgp := rt["bgp"].([]any); len(bgp) != 2 || bgp[0].(map[string]any)["prefixes_received"] != float64(42) || bgp[0].(map[string]any)["prefixes_sent"] != float64(3) {
+		t.Errorf("bgp = %v", bgp)
+	}
+	if o := rt["ospf"].(map[string]any); len(o["neighbors"].([]any)) != 2 || len(o["interfaces"].([]any)) != 2 {
+		t.Errorf("ospf = %v", o)
+	}
 	want(t, d, "network.vlans", []map[string]any{
 		{"name": "bond0.100", "parent": "bond0", "id": 100, "protocol": "802.1Q"},
 		{"name": "bond0.200", "parent": "bond0", "id": 200, "protocol": "802.1Q"},
@@ -304,13 +314,18 @@ func TestCheckHosts(t *testing.T) {
 		{"rocky10", map[string]module.Status{
 			"linux.load": module.StatusPass, "linux.memory": module.StatusPass,
 			"linux.filesystems": module.StatusPass, "linux.services": module.StatusPass,
+			"linux.bgp": module.StatusSkip, "linux.ospf": module.StatusSkip, "linux.bonds": module.StatusSkip,
 		}, nil},
 		{"debian12", map[string]module.Status{
 			"linux.load": module.StatusPass, "linux.memory": module.StatusPass,
 			"linux.filesystems": module.StatusWarn, "linux.services": module.StatusWarn,
+			"linux.bgp": module.StatusFail, "linux.ospf": module.StatusFail, "linux.bonds": module.StatusWarn,
 		}, map[string]string{
 			"linux.filesystems": "/ 95% space used",
 			"linux.services":    "1 failed: nginx",
+			"linux.bgp":         "1 of 2 BGP sessions down: edge-2 (192.0.2.2) active",
+			"linux.ospf":        "OSPF neighbours not Full: 192.0.2.2 on br0 exstart",
+			"linux.bonds":       "bond0 member eno2 link down",
 		}},
 	} {
 		t.Run(tc.host, func(t *testing.T) {

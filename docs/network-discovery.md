@@ -160,7 +160,9 @@ deliberately vendor-neutral, because most sites will be read over SNMP: a
 generic SNMP module fills the same fields from IF-MIB (interfaces),
 BRIDGE/Q-BRIDGE-MIB (FDB, VLANs, PVID), LLDP-MIB (neighbours), IP-MIB (ARP,
 addresses, routes) and ENTITY-MIB (model, serial), with nothing
-MikroTik-specific in the model.
+MikroTik-specific in the model. Routing and LAG state (`Observations.Routing`,
+`Observations.LAGs`) follows the same rule, for BGP4-MIB, OSPF-MIB and
+IEEE8023-LAG-MIB later.
 
 ### Graph model
 
