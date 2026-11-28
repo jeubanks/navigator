@@ -32,3 +32,8 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Navigator
+/bin/
+/dist/
+/navigator.yaml

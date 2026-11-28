@@ -1,0 +1,115 @@
+// Package cli implements Navigator's Cobra command tree. Commands stay thin:
+// parse flags, call the engine or inventory, and render the result.
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jeubanks/navigator/pkg/inventory"
+	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/output"
+)
+
+// DefaultInventory is the inventory file used when none is given.
+const DefaultInventory = "navigator.yaml"
+
+// ExitError carries a process exit code out of a command.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string {
+	if e.Err == nil {
+		return fmt.Sprintf("exit %d", e.Code)
+	}
+	return e.Err.Error()
+}
+
+func (e *ExitError) Unwrap() error { return e.Err }
+
+// errChecksFailed signals exit code 2 without printing an extra message.
+var errChecksFailed = &ExitError{Code: 2}
+
+type options struct {
+	reg *module.Registry
+
+	inventoryPath string
+	outputFormat  string
+	concurrency   int
+	timeout       time.Duration
+	verbose       bool
+
+	format output.Format
+	log    *slog.Logger
+}
+
+// NewRootCmd builds the command tree over reg.
+func NewRootCmd(reg *module.Registry) *cobra.Command {
+	o := &options{reg: reg}
+	root := &cobra.Command{
+		Use:           "navigator",
+		Short:         "Diagnose and configure Linux hosts, switches and clusters",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			f, err := output.ParseFormat(o.outputFormat)
+			if err != nil {
+				return err
+			}
+			o.format = f
+			level := slog.LevelWarn
+			if o.verbose {
+				level = slog.LevelDebug
+			}
+			o.log = slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
+			return nil
+		},
+	}
+	pf := root.PersistentFlags()
+	pf.StringVarP(&o.inventoryPath, "inventory", "i", "", "inventory file (default $NAVIGATOR_INVENTORY or ./"+DefaultInventory+")")
+	pf.StringVarP(&o.outputFormat, "output", "o", "table", "output format: table, json, yaml")
+	pf.IntVar(&o.concurrency, "concurrency", 8, "maximum targets processed at once")
+	pf.DurationVar(&o.timeout, "timeout", 30*time.Second, "per-target timeout")
+	pf.BoolVarP(&o.verbose, "verbose", "v", false, "verbose logging to stderr")
+
+	root.AddCommand(
+		newVersionCmd(o),
+		newModulesCmd(o),
+		newInventoryCmd(o),
+		newRunCmd(o, "collect", "Collect facts from targets"),
+		newRunCmd(o, "check", "Run health checks against targets"),
+		newTUICmd(),
+	)
+	return root
+}
+
+// loadInventory resolves the inventory path. With no flag, no env var and no
+// ./navigator.yaml, it falls back to a single local host so the tool works
+// out of the box.
+func (o *options) loadInventory() (*inventory.Inventory, error) {
+	path := o.inventoryPath
+	if path == "" {
+		path = os.Getenv("NAVIGATOR_INVENTORY")
+	}
+	if path == "" {
+		if _, err := os.Stat(DefaultInventory); errors.Is(err, os.ErrNotExist) {
+			return &inventory.Inventory{Targets: []inventory.Target{{
+				Name: "localhost", Kind: inventory.KindHost, Platform: "linux", Transport: "local",
+			}}}, nil
+		}
+		path = DefaultInventory
+	}
+	return inventory.Load(path)
+}
+
+func (o *options) render(w io.Writer, v any) error {
+	return output.Render(w, o.format, v)
+}
