@@ -1,6 +1,6 @@
 # Network discovery and topology mapping
 
-Status: design proposal. Nothing here is implemented yet.
+Status: design agreed, including the phase placement below. Nothing here is implemented yet.
 
 This document describes how `nav` finds devices on a network, feeds what it
 finds into the inventory, and draws the network as a topology map in the CLI
@@ -609,7 +609,7 @@ All are compatible with MIT. No GPL dependency.
 
 ## Where this fits in the phase plan
 
-The roadmap in design.md is built one step at a time. Proposed placement:
+The roadmap in design.md is built one step at a time. John agreed to this placement on 2026-11-28, and design.md's roadmap now matches it:
 
 | Step | Change |
 |------|--------|
