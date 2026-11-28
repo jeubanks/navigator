@@ -17,6 +17,9 @@ First targets:
 Goals:
 
 - One static binary that can be dropped onto a jump host or node.
+- Runs as a controller on engineers' macOS and Windows laptops as well as
+  Linux servers (amd64 and arm64). Core code has no OS-specific behaviour
+  outside small `_unix.go` / `_windows.go` files.
 - Adding a new vendor, platform, check or config type means adding one package
   under `modules/` and one import line. No change to the core.
 - Every command supports `table`, `json` and `yaml` output.
@@ -309,9 +312,12 @@ same diff engine powers plan output.
 
 - `make build | test | lint | fmt | tidy`.
 - `golangci-lint` v2 config in `.golangci.yml`.
-- GitHub Actions CI on pushes and pull requests to `develop` and `main`.
+- GitHub Actions CI on pushes and pull requests to `develop` and `main`:
+  tests on Ubuntu, macOS and Windows, cross-builds for every release
+  platform, and lint for each target OS.
 - Versioning through `-ldflags` into `internal/version`; semver tags.
-- goreleaser for Linux, macOS (amd64, arm64) archives and checksums.
+- goreleaser for Linux, macOS and Windows (amd64, arm64): tar.gz archives,
+  zip on Windows, and checksums.
 - Shell completion through Cobra's `completion` command.
 
 ## MVP roadmap
