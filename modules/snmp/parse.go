@@ -1328,10 +1328,24 @@ func (d *device) observations(source string, seen time.Time) *topology.Observati
 		}
 		if p, ok := ports[f.Name]; ok {
 			i.Bridge, i.PVID = d.Bridge, p.PVID
+			i.STPState = stpState(p.STPState)
 		}
 		o.Interfaces = append(o.Interfaces, i)
 	}
 	return o
+}
+
+// stpState maps a BRIDGE-MIB dot1dStpPortState to the map's words.
+func stpState(s string) string {
+	switch s {
+	case "forwarding":
+		return "forwarding"
+	case "blocking", "listening", "learning", "broken":
+		return "blocking"
+	case "disabled":
+		return "disabled"
+	}
+	return ""
 }
 
 // mac reads a MAC from an octet string: six raw octets, or text such as

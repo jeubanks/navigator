@@ -189,9 +189,15 @@ func (o *options) runEngine(cmd *cobra.Command, rf *runFlags, op engine.Operatio
 	if err != nil {
 		return nil, nil, err
 	}
+	results, err := o.execute(cmd, rf, inv, targets, op)
+	return results, targets, err
+}
+
+// execute asks for any passwords up front and runs op on targets.
+func (o *options) execute(cmd *cobra.Command, rf *runFlags, inv *inventory.Inventory, targets []inventory.Target, op engine.Operation) ([]engine.Result, error) {
 	for _, m := range rf.modules {
 		if _, ok := o.reg.Get(m); !ok {
-			return nil, nil, fmt.Errorf("unknown module %q", m)
+			return nil, fmt.Errorf("unknown module %q", m)
 		}
 	}
 	timeout := o.timeout
@@ -209,11 +215,11 @@ func (o *options) runEngine(cmd *cobra.Command, rf *runFlags, op engine.Operatio
 	// Ask for passwords before the concurrent run, one prompt per user
 	// and host.
 	if err := pool.PreparePasswords(targets); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	secrets := o.secrets()
 	if err := prepareSNMP(targets, secrets); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	eng := engine.New(o.reg, engine.Options{
 		Secrets:     secrets,
@@ -227,19 +233,35 @@ func (o *options) runEngine(cmd *cobra.Command, rf *runFlags, op engine.Operatio
 	if results == nil {
 		results = []engine.Result{}
 	}
-	return results, targets, nil
+	return results, nil
 }
 
 func newRunCmd(o *options, op, short string) *cobra.Command {
 	rf := &runFlags{}
+	var network string
+	var noTopology bool
 	cmd := &cobra.Command{
 		Use:   op,
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			results, _, err := o.runEngine(cmd, rf, engine.Operation(op))
+			results, targets, err := o.runEngine(cmd, rf, engine.Operation(op))
 			if err != nil {
 				return err
+			}
+			if op == string(engine.OpCheck) && !noTopology && len(rf.modules) == 0 {
+				names := make([]string, len(targets))
+				for i, t := range targets {
+					names[i] = t.Name
+				}
+				all := !rf.sel.any(cmd)
+				r, err := o.mapChecksForRun(network, names, all)
+				if err != nil {
+					return err
+				}
+				if r != nil {
+					results = append(results, *r)
+				}
 			}
 			var td output.TableData
 			if op == string(engine.OpCheck) {
@@ -257,7 +279,21 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 		},
 	}
 	rf.register(cmd)
+	if op == string(engine.OpCheck) {
+		cmd.Flags().StringVar(&network, "network", "default", "network whose latest saved snapshot feeds the topology checks")
+		cmd.Flags().BoolVar(&noTopology, "no-topology", false, "leave out the topology checks (topology.*) from the latest saved snapshot")
+	}
 	return cmd
+}
+
+// any reports whether a target selection flag was given.
+func (s *selectFlags) any(cmd *cobra.Command) bool {
+	for _, f := range []string{"target", "group", "selector", "kind"} {
+		if cmd.Flags().Changed(f) {
+			return true
+		}
+	}
+	return false
 }
 
 func collectTable(results []engine.Result) output.TableData {

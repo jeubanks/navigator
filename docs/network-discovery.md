@@ -1,13 +1,15 @@
 # Network discovery and topology mapping
 
-Status: design agreed, including the phase placement below. Implemented so
-far: the `Mapper` capability, `topology.Observations` and the link
+Status: design agreed, including the phase placement below. Step 10 is
+built: the `Mapper` capability, `topology.Observations` and the link
 confidence rules (`topology.Links`) in `pkg/topology`; Mappers for MikroTik,
 SNMP and Linux; merge into devices and links (`topology.Build`), the
-snapshot store, and `nav map` / `nav map links` with text, table, JSON,
-YAML, DOT, Mermaid and CSV output (see "What nav map does today" below).
-Topology checks, `nav discover`, `nav map diff` and the sweep are not built
-yet.
+snapshot store, `nav map` / `nav map links` with text, table, JSON, YAML,
+DOT, Mermaid and CSV output (see "What nav map does today"), the topology
+checks (`nav map check`, and `nav check` from the latest snapshot), and
+`nav discover` with crawl, scope, discovery credentials and `--write` (see
+"What nav discover does today"). The sweep (`nav scan`, `--range`), MNDP
+listener and `nav map diff` are not built yet.
 
 This document describes how `nav` finds devices on a network, feeds what it
 finds into the inventory, and draws the network as a topology map in the CLI
@@ -254,12 +256,14 @@ member links listed.
 
 ### What nav map does today
 
-`nav map` (step 10, first part) reads the selected inventory targets live,
-runs every module's `Mapper` (MikroTik over SSH or REST, SNMP, Linux), and
-draws the result. `--save` stores the snapshot and `--from latest` (or
-`--from <file>`) draws a saved one without contacting anything; until
-`nav discover` exists, drawing reads targets by default rather than the
-latest snapshot. Rules beyond the ones above:
+`nav map` reads the selected inventory targets live, runs every module's
+`Mapper` (MikroTik over SSH or REST, SNMP, Linux), and draws the result.
+`--save` stores the snapshot and `--from latest` (or `--from <file>`) draws
+a saved one without contacting anything. Once the network has a saved
+snapshot (from `nav discover` or `--save`), `nav map` with no target
+selection draws the latest one and says so on stderr; `--rescan`, `--save`,
+`-t/-g/-l/--kind` or `-m` read the targets instead. Rules beyond the ones
+above:
 
 - One device read by several targets (switch1 over SSH and over SNMP) is
   merged by serial, chassis MAC or identity, and lists both targets.
@@ -287,6 +291,53 @@ latest snapshot. Rules beyond the ones above:
   `_lldpd` group. When lldpd runs but nav cannot read it, `nav map` warns.
   A host that is a VM may hear nothing, since many hypervisor bridges do
   not forward LLDP frames.
+
+### What nav discover does today
+
+`nav discover` (step 10) runs the crawl below over inventory targets, then
+saves the snapshot and prints proposals. There is no sweep yet, so `--range`
+does not exist; a neighbour is only found when a mapped device hears it
+over LLDP, CDP or MNDP.
+
+1. Round 0 maps the selected targets (all by default).
+2. The scope is `--scope`, else `discovery.networks.<network>.scope`, else
+   the subnets the mapped devices have addresses on (IPv4 and global IPv6,
+   at most /16 and /48, never loopback or link-local).
+3. Each neighbour that no observation describes (by name, MAC or address)
+   is sorted:
+   - an **inventory target** (same name, or a neighbour address equal to
+     the target's address) is mapped in the next round when the neighbour
+     or the target's own address is in scope;
+   - a device nav has a **module for** (RouterOS from the `MikroTik`
+     platform or a RouterOS system description; Linux from a "Linux"
+     system description that is not an access point or router) is mapped
+     with `discovery.credentials.<platform>` when that list exists, trying
+     each entry in turn, and is otherwise a proposal;
+   - **anything else** (Ruckus APs, printers) stays on the map only and is
+     listed as "no module for".
+   Neighbours in `discovery.ignore` are never contacted or proposed, and
+   ones with no address in scope are counted and left alone.
+4. Rounds repeat up to `--depth` (default 3, or the network's `depth`).
+
+Proposals carry `groups: [discovered]` and labels `discovered.by` (the
+target that heard it), `discovered.at` (local date) and `site` (the
+network, unless it is `default`). A device mapped with a discovery
+credential is proposed with that login (user, transport, credentials);
+otherwise credentials are left empty with a commented placeholder, which
+answers open question 1 the cautious way for devices nav never logged in
+to.
+
+`--write` shows the lines it will add, asks (`--yes` skips it) and appends
+them to the `targets:` list as text, at the list's indentation, before the
+next top-level key, so every other byte of the file, comments and
+alignment included, stays as it was. The result is parsed before it is
+written; a flow-style `targets: [...]` is refused. A target already in the
+inventory is never modified, and a second run proposes nothing it already
+added. Re-running with an inventory that has the devices maps them as
+ordinary targets.
+
+The run also prints a one-line summary of the topology checks on the new
+snapshot; `nav map check` lists them.
 
 ## Data sources
 
@@ -344,7 +395,7 @@ Everything is read-only `GET`.
 |-----------|-------|
 | `/rest/system/identity`, `/system/resource`, `/system/routerboard` | Device name, model, serial, version |
 | `/rest/interface` | Interfaces, MAC, MTU/L2MTU, running, type |
-| `/rest/interface/ethernet` (+ `monitor` per port when asked) | Speed, duplex, auto-negotiation |
+| `/rest/interface/ethernet` (+ `/interface ethernet monitor <running ports> once` over SSH on v7) | Speed, duplex, auto-negotiation. `monitor` over REST is a POST, which nav never sends, so REST targets have no negotiated speed |
 | `/rest/interface/bonding` | LAG members |
 | `/rest/interface/bridge`, `/interface/bridge/port` | Bridge membership, PVID, STP role and state |
 | `/rest/interface/bridge/vlan` | Tagged and untagged ports per VLAN |
@@ -473,25 +524,35 @@ which shows a diff first (like `plan`) and asks for confirmation unless
   `discovered.by=<seed>`, `discovered.at=<date>`, and `site=<network name>`
   when the network has one. Credentials are set to the reference that
   worked during crawl, or left empty.
-- The file is edited through `yaml.v3` nodes so comments, order and
-  formatting in the rest of the file survive.
+- The file is read with `yaml.v3` nodes only to find where the targets
+  list ends; the new entries are inserted there as text, so comments,
+  order and alignment in the rest of the file survive byte for byte.
+- Not built yet: Kubernetes suggestions, `--update-labels`, and matching by
+  serial or MAC for targets that were not mapped in the same run (a mapped
+  target's MACs and serial already keep its neighbours from being proposed).
 
-Optional discovery settings in the inventory:
+Optional discovery settings in the inventory (built today: `scope` and
+`depth` per network, `credentials`, `ignore`; `ranges` and `timing` arrive
+with the sweep):
 
 ```yaml
 discovery:
   networks:
-    site-a:
-      ranges: [10.0.10.0/24, 10.0.20.0/24]
+    site-a:                # nav discover --network site-a
       scope: [10.0.0.0/16]
-      timing: cautious
+      depth: 2
+      # ranges: [10.0.10.0/24, 10.0.20.0/24]   # with the sweep, later
+      # timing: cautious                        # with the sweep, later
   credentials:            # tried in order for unknown devices during crawl
     routeros: [keyring:mikrotik-ro]
-    linux: [agent]
-    snmp: [keyring:snmp-ro]
+    linux: [agent, {user: ops, credentials: "file:~/.ssh/ops"}]
   ignore:
     - 10.0.10.250         # a printer that hates port scans
 ```
+
+A `credentials` entry is a credential reference, or a mapping with `user`,
+`credentials` and `transport`; user and transport default to the
+inventory `defaults`.
 
 ## Snapshots and history
 
@@ -615,6 +676,57 @@ they show up in `nav check`, reports and the TUI with no special case.
 
 A value that is not known on both ends is never reported as a mismatch.
 
+How they work today (`pkg/topology/check.go`):
+
+- Every check reports at least one result: its problems, else one `pass`
+  for the whole map, else one `skip` saying nothing could be compared.
+  Results about the whole map have target `map:<network>`.
+- Link checks compare the two ends of `confirmed` and `reported` physical
+  and LAG links whose ends nav both read. FDB-inferred links are left out,
+  since they can cross a hypervisor bridge or an unmanaged switch whose
+  ports nav cannot see.
+- `topology.loop` fails on a self link (Build keeps a device that hears its
+  own LLDP/MNDP/CDP, or learns its own MAC dynamically on a port, as
+  `self_links` in the snapshot instead of drawing it), unless that port's
+  STP state is blocking. It also finds rings: links that are not bridges of
+  the graph (Tarjan), which includes two non-LAG links between the same
+  pair. A ring passes when a port on it blocks (STP `blocking`, an
+  alternate or backup role, or `disabled`), fails when every port is known
+  and none blocks (forwarding, or `off` when the bridge runs no STP), and
+  warns when some STP state is unknown.
+- `topology.native-vlan-mismatch` compares PVIDs, skipping ports that admit
+  tagged frames only (RouterOS `frame-types=admit-only-vlan-tagged`), whose
+  PVID carries nothing.
+- `topology.vlan-mismatch` compares the VLANs each end tags on the port
+  (or the LAG interface). A device whose VLAN table has no tagged port at
+  all, such as RouterOS read over SNMP (PVIDs only), is not judged.
+- Speed and duplex are compared per port and per LAG member pair; MTU on
+  ports and LAG interfaces. L2MTU is not compared: it is a hardware limit
+  that differs between models without being a misconfiguration.
+- `topology.one-sided-neighbor` warns on a `reported` link between two
+  managed devices.
+- `topology.lag-incomplete` warns about a LAG member that is down or not
+  aggregated (LACP), members that see different LACP partners, and LAG
+  members whose links land on different devices. The per-device
+  `*.bonds` checks overlap on the first two; this one also sees across
+  devices.
+- `topology.new-device` runs with `nav map check --new-devices` and compares
+  with the previous saved snapshot (matched by ID or any MAC).
+- `nav check` adds the checks from the network's latest snapshot
+  (`--network`, default `default`; `--no-topology` or `-m` leave them
+  out). With a target selection only results about the selected targets
+  are kept. Run `nav discover` (or `nav map --save`) to refresh it.
+
+MikroTik ports report `stp_state` from the bridge port's role and
+forwarding flag (`off` when the bridge's `protocol-mode` is `none`), SNMP
+ports from BRIDGE-MIB `dot1dStpPortState`.
+
+Reference topologies for these checks live in
+`pkg/topology/testdata/reference/<name>/` (`observations.yaml` and the
+expected `checks.golden`): a line, a ring with and without STP, a self
+loop, a LAG with a member down and one split across switches, a trunk
+whose ends disagree on everything, and a one-sided neighbour.
+
 ## TUI (later)
 
 The TUI gets a **Map** view built on the same snapshot:
@@ -697,7 +809,7 @@ The roadmap in design.md is built one step at a time. John agreed to this placem
 | 9 Kubernetes module | **Add** nodes as devices with addresses (small). |
 | **10 (new) Topology and `nav map`** | `pkg/topology` model, merge and confidence; `Mapper` on Linux; snapshot store; `nav discover` over inventory targets (no sweep yet); `nav map` with text, JSON/YAML, DOT, Mermaid and CSV; topology checks. MikroTik-only networks are fully usable at the end of this step. |
 | 11 Basic TUI | (was 10) Inventory and check views, plus the Map tree view. |
-| **12 (new) Sweep and inventory proposals** | `nav scan`, OS neighbour tables on all three platforms, identify, OUI, MNDP listener, crawl with scope, `nav discover --write`. |
+| **12 (new) Sweep** | `nav scan`, `nav discover --range`, OS neighbour tables on all three platforms, identify, OUI, MNDP listener. (Crawl with scope and `nav discover --write` were built in step 10, over neighbours that discovery protocols report.) |
 | 13–15 | (were 11–13) Plan/apply, baselines and drift (adds `nav map diff`), packaging. |
 | **Later** | LLDP-V2-MIB and vendor MIBs beyond MikroTik for the SNMP module; wireless links; TUI export; scheduled scans. |
 
@@ -709,7 +821,10 @@ riskier, more platform-specific sweep code after the TUI.
 
 1. Should `nav discover --write` be allowed to add targets with credentials
    it found by trying `discovery.credentials`, or always leave credentials
-   empty for a person to fill in?
+   empty for a person to fill in? Built as "Feeding the inventory" says: the
+   reference that worked is written (it is only a reference, never a
+   secret), and devices nav never logged in to get an empty, commented
+   placeholder. Easy to change if John prefers always empty.
 2. Is a scan of the controller's own subnet (`nav scan auto`) acceptable as
    a default, or should a range always be explicit?
 3. Do any sites need IPv6-only discovery in the first release? The model

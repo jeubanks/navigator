@@ -2,6 +2,7 @@ package mikrotik
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -60,9 +61,10 @@ func TestCollectOverSSH(t *testing.T) {
 	if u, ok := d["unavailable"]; ok {
 		t.Errorf("unavailable = %v", u)
 	}
-	// Every command is a read-only print or get.
+	// Every command is a read-only print, get or "monitor ... once".
 	for _, c := range *seen {
-		if !strings.HasPrefix(c, ":put [:serialize to=json [/") || (!strings.Contains(c, " print ") && !strings.HasSuffix(c, " get]]")) {
+		monitor := strings.Contains(c, " monitor ") && strings.HasSuffix(c, " once as-value]]")
+		if !strings.HasPrefix(c, ":put [:serialize to=json [/") || (!strings.Contains(c, " print ") && !strings.HasSuffix(c, " get]]") && !monitor) {
 			t.Errorf("command is not a print or get: %q", c)
 		}
 	}
@@ -79,7 +81,7 @@ func TestCollectOverSSH(t *testing.T) {
 }
 
 func TestParseCRS328(t *testing.T) {
-	d := parse(&snapshot{data: loadFixture(t, crs328)})
+	d := parse(&snapshot{data: loadFixture(t, crs328), ethMonitor: loadMonitor(t, crs328)})
 	if d.CPU.Count != 1 || d.CPU.FrequencyMHz != 800 || d.Memory.TotalBytes != 536870912 {
 		t.Errorf("resources = %+v %+v", d.CPU, d.Memory)
 	}
@@ -157,7 +159,7 @@ func TestParseCRS328(t *testing.T) {
 }
 
 func TestLinksCRS328(t *testing.T) {
-	d := parse(&snapshot{data: loadFixture(t, crs328)})
+	d := parse(&snapshot{data: loadFixture(t, crs328), ethMonitor: loadMonitor(t, crs328)})
 	links := topology.Links([]*topology.Observations{d.observations("switch1", time.Time{})})
 	count := map[topology.Confidence]int{}
 	behind := 0
@@ -226,6 +228,20 @@ func TestMapAndDiscover(t *testing.T) {
 	}
 	if len(obs.Interfaces) != 32 || len(obs.FDB) != 109 || len(obs.Neighbors) != 6 {
 		t.Errorf("observations: %d interfaces, %d fdb, %d neighbors", len(obs.Interfaces), len(obs.FDB), len(obs.Neighbors))
+	}
+	// Rate and duplex from "ethernet monitor once"; BR1 runs no STP.
+	ifs := map[string]topology.Interface{}
+	for _, i := range obs.Interfaces {
+		ifs[i.Name] = i
+	}
+	for name, want := range map[string]string{"ether1": "1G full tagged off", "ether7": "10M full untagged off", "sfp-sfpplus1": "10G full tagged off"} {
+		i := ifs[name]
+		if got := fmt.Sprintf("%s %s %s %s", topology.FormatSpeed(i.Speed), i.Duplex, i.FrameTypes, i.STPState); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if i := ifs["ether6"]; i.Speed != 0 || i.Duplex != "" {
+		t.Errorf("ether6 is down but has %+v", i)
 	}
 	env2, _ := sshEnv(t)
 	targets, err := fixedModule().Discover(context.Background(), env2)

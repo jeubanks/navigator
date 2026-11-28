@@ -1,0 +1,113 @@
+package inventory
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAppendTargets(t *testing.T) {
+	src := `# Lab inventory.
+defaults:
+  transport: ssh
+
+targets:
+  - name: switch1
+    kind: switch                       # aligned comment stays
+    platform: routeros
+    address: 10.0.10.2
+  # - name: old
+  #   kind: host
+
+# Discovery settings.
+discovery:
+  ignore: [10.0.10.250]
+`
+	add := []Target{{
+		Name: "Switch2", Kind: KindSwitch, Platform: "routeros", Address: "10.0.10.3",
+		Groups: []string{"discovered"}, Labels: map[string]string{"discovered.by": "switch1", "discovered.at": "2026-11-28"},
+	}}
+	out, err := AppendTargets([]byte(src), add, [][]string{{"Added by nav discover: seen by switch1 sfp-sfpplus1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	want := `# Lab inventory.
+defaults:
+  transport: ssh
+
+targets:
+  - name: switch1
+    kind: switch                       # aligned comment stays
+    platform: routeros
+    address: 10.0.10.2
+
+  # Added by nav discover: seen by switch1 sfp-sfpplus1
+  - name: Switch2
+    kind: switch
+    platform: routeros
+    address: 10.0.10.3
+    # credentials: keyring:<name>   # nav has not logged in; set before use
+    groups: [discovered]
+    labels: {discovered.at: "2026-11-28", discovered.by: switch1}
+
+  # - name: old
+  #   kind: host
+
+# Discovery settings.
+discovery:
+  ignore: [10.0.10.250]
+`
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	inv, err := Parse(out)
+	if err != nil || len(inv.Targets) != 2 || inv.Targets[1].Labels["discovered.at"] != "2026-11-28" {
+		t.Fatalf("parse: %v %+v", err, inv)
+	}
+
+	// targets last in the file, no trailing newline, four-space items.
+	out, err = AppendTargets([]byte("targets:\n    - name: a\n      kind: host"), add[:1], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "      kind: host\n\n    - name: Switch2\n      kind: switch\n") {
+		t.Errorf("indent:\n%s", out)
+	}
+	// No targets key, and an empty file.
+	for _, src := range []string{"defaults:\n  user: x\n", ""} {
+		out, err := AppendTargets([]byte(src), add[:1], nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inv, err := Parse(out); err != nil || len(inv.Targets) != 1 {
+			t.Errorf("%q: %v\n%s", src, err, out)
+		}
+	}
+	if _, err := AppendTargets([]byte("targets: [{name: a, kind: host}]\n"), add, nil); err == nil {
+		t.Error("flow list accepted")
+	}
+}
+
+func TestDiscoverySettings(t *testing.T) {
+	inv, err := Parse([]byte(`targets: []
+discovery:
+  networks:
+    lab: {scope: [10.0.10.0/24], depth: 2}
+  credentials:
+    routeros: [keyring:mikrotik-ro, {user: nav-ro, credentials: "file:~/.ssh/nav"}]
+  ignore: [10.0.10.250, 10.0.20.0/28]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := inv.Discovery.Credentials["routeros"]
+	if len(l) != 2 || l[0].Credentials != "keyring:mikrotik-ro" || l[1].User != "nav-ro" {
+		t.Errorf("credentials = %+v", l)
+	}
+	if n := inv.Discovery.Networks["lab"]; n.Depth != 2 || n.Scope[0] != "10.0.10.0/24" {
+		t.Errorf("network = %+v", n)
+	}
+	if _, err := Parse([]byte("targets: []\ndiscovery:\n  ignore: [nope]\n")); err == nil {
+		t.Error("bad ignore accepted")
+	}
+}

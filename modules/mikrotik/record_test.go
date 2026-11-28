@@ -60,11 +60,39 @@ func TestRecordFixtures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Port rate and duplex of the running ethernet ports. The SFP EEPROM
+	// dump and module serial are dropped.
+	b, err := os.ReadFile(filepath.Join(dir, fixtureName(pInterface)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ifs, err := decodeRecords(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ports []string
+	for _, r := range ifs {
+		if r["type"] == "ether" && r.bool("running") {
+			ports = append(ports, r["name"])
+		}
+	}
+	res, err := tr.Run(ctx, ethMonitorCommand(ports))
+	if err != nil || cliError(res.Stdout) != nil {
+		t.Fatalf("ethernet monitor: %v %s", err, firstLine(res.Stdout))
+	}
+	out := eepromRe.ReplaceAllString(sc.scrub(res.Stdout), "")
+	out = vendorSerialRe.ReplaceAllString(out, `"sfp-vendor-serial":"SCRUBBED"`)
+	if err := os.WriteFile(filepath.Join(dir, monitorFixture), []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 var (
 	macRe    = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){5}\b`)
 	serialRe = regexp.MustCompile(`"(serial-number|software-id)":"[^"]*"`)
+	// The SFP EEPROM dump (with the module serial) and the vendor serial.
+	eepromRe       = regexp.MustCompile(`"eeprom":"(?:[^"\\]|\\.)*",`)
+	vendorSerialRe = regexp.MustCompile(`"sfp-vendor-serial":"[^"]*"`)
 	// IPv6 addresses with at least three groups, so times like 12:34:56 stay.
 	ipv6Re = regexp.MustCompile(`(?i)\b[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,7}(/\d+)?`)
 )

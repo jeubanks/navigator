@@ -78,6 +78,32 @@ func bondCommand(bond string) string {
 	return `:put [:serialize to=json [/interface bonding monitor-slaves bond="` + quoteCLI(bond) + `" once as-value]]`
 }
 
+// ethMonitorCommand reads the negotiated rate and duplex of the named
+// ethernet ports once (v7 JSON only).
+func ethMonitorCommand(ports []string) string {
+	q := make([]string, len(ports))
+	for i, p := range ports {
+		q[i] = quoteCLI(p)
+	}
+	return `:put [:serialize to=json [/interface ethernet monitor "` + strings.Join(q, ",") + `" once as-value]]`
+}
+
+// monitorEthernet implements ethMonitor. It needs v7 JSON output.
+func (c *cliSource) monitorEthernet(ctx context.Context, ports []string) ([]record, error) {
+	c.detect(ctx)
+	if c.terse {
+		return nil, errors.New("port rate and duplex need RouterOS v7.13 or later")
+	}
+	out, err := c.run(ctx, ethMonitorCommand(ports))
+	if err != nil {
+		return nil, err
+	}
+	if e := cliError(out); e != nil {
+		return nil, e
+	}
+	return decodeRecords([]byte(strings.TrimSpace(out)))
+}
+
 // quoteCLI escapes a string for a double-quoted RouterOS CLI value.
 func quoteCLI(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`).Replace(s)

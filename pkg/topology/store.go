@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 // StateDir is where nav keeps snapshots: $XDG_STATE_HOME/navigator or
@@ -60,7 +61,7 @@ func Save(s *Snapshot) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, s.FinishedAt.UTC().Format("20060102T150405Z")+".json")
+	path := filepath.Join(dir, s.FinishedAt.UTC().Format(stampLayout)+".json")
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return "", err
@@ -89,16 +90,28 @@ var ErrNoSnapshot = errors.New("no saved snapshot")
 
 // Latest returns the path of the newest saved snapshot of network.
 func Latest(network string) (string, error) {
-	dir, err := ScanDir(network)
+	paths, err := List(network)
 	if err != nil {
 		return "", err
+	}
+	if len(paths) == 0 {
+		return "", fmt.Errorf("%w for network %q (run nav discover or nav map --save first)", ErrNoSnapshot, network)
+	}
+	return paths[len(paths)-1], nil
+}
+
+// List returns the paths of network's saved snapshots, oldest first.
+func List(network string) ([]string, error) {
+	dir, err := ScanDir(network)
+	if err != nil {
+		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("%w for network %q (run nav map --save first)", ErrNoSnapshot, network)
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var names []string
 	for _, e := range entries {
@@ -106,12 +119,31 @@ func Latest(network string) (string, error) {
 			names = append(names, e.Name())
 		}
 	}
-	if len(names) == 0 {
-		return "", fmt.Errorf("%w for network %q (run nav map --save first)", ErrNoSnapshot, network)
-	}
 	slices.Sort(names)
-	return filepath.Join(dir, names[len(names)-1]), nil
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = filepath.Join(dir, n)
+	}
+	return out, nil
 }
+
+// Before returns the newest snapshot of network saved before t, or
+// ErrNoSnapshot.
+func Before(network string, t time.Time) (string, error) {
+	paths, err := List(network)
+	if err != nil {
+		return "", err
+	}
+	stamp := t.UTC().Format(stampLayout) + ".json"
+	for i := len(paths) - 1; i >= 0; i-- {
+		if filepath.Base(paths[i]) < stamp {
+			return paths[i], nil
+		}
+	}
+	return "", fmt.Errorf("%w for network %q before %s", ErrNoSnapshot, network, t.UTC().Format(time.RFC3339))
+}
+
+const stampLayout = "20060102T150405Z"
 
 // safeName keeps a network name usable as a directory on every OS.
 func safeName(s string) string {

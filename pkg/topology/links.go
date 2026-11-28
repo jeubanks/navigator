@@ -160,6 +160,15 @@ func Links(obs []*Observations) []Link {
 				continue
 			}
 			if owner, ok := ix.byMAC[mac]; ok && (owner == oi || neighbors[pair(oi, owner)]) {
+				if owner == oi && e.Dynamic && !portHasMAC(o, e.Interface, mac) {
+					// Its own MAC learned on a port: a loop sign. Build
+					// keeps it as a self link for topology.loop.
+					links = append(links, Link{
+						A: Endpoint{Device: o.Device.Name, Interface: e.Interface, Managed: true}, B: Endpoint{Device: o.Device.Name, MAC: mac, Managed: true},
+						Kind: LinkPhysical, Confidence: Inferred,
+						Evidence: []Evidence{{Source: o.Source, Method: "fdb", Detail: fmt.Sprintf("own MAC %s learned on %s", mac, e.Interface), Seen: o.Seen}},
+					})
+				}
 				continue // its own MAC, or a device it already links to
 			}
 			p := port{oi, e.Bridge, e.Interface}

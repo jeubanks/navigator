@@ -200,6 +200,9 @@ func mergeInterface(dst *Interface, src Interface) {
 	dst.Bridge = first(dst.Bridge, src.Bridge)
 	dst.Parent = first(dst.Parent, src.Parent)
 	dst.Comment = first(dst.Comment, src.Comment)
+	dst.FrameTypes = first(dst.FrameTypes, src.FrameTypes)
+	dst.STPState = first(dst.STPState, src.STPState)
+	dst.STPRole = first(dst.STPRole, src.STPRole)
 	if dst.MTU == 0 {
 		dst.MTU = src.MTU
 	}

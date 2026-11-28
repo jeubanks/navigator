@@ -70,6 +70,16 @@ type Interface struct {
 	// Bridge is the bridge this port belongs to, and PVID its untagged VLAN.
 	Bridge string `json:"bridge,omitempty" yaml:"bridge,omitempty"`
 	PVID   int    `json:"pvid,omitempty" yaml:"pvid,omitempty"`
+	// FrameTypes is what a bridge port admits: "tagged" (VLAN-tagged
+	// only, so its PVID carries nothing), "untagged", or "all". Empty when
+	// unknown.
+	FrameTypes string `json:"frame_types,omitempty" yaml:"frame_types,omitempty"`
+	// STPState is the port's spanning tree state: "forwarding",
+	// "blocking" (discarding, listening or learning, or an alternate or
+	// backup role), "disabled", or "off" when the bridge runs no spanning
+	// tree. Empty when unknown. STPRole is the vendor's role name.
+	STPState string `json:"stp_state,omitempty" yaml:"stp_state,omitempty"`
+	STPRole  string `json:"stp_role,omitempty" yaml:"stp_role,omitempty"`
 	// Members lists LAG (bond) member ports; Parent is a VLAN's parent.
 	Members []string `json:"members,omitempty" yaml:"members,omitempty"`
 	Parent  string   `json:"parent,omitempty" yaml:"parent,omitempty"`

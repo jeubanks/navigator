@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jeubanks/navigator/pkg/engine"
+	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/output"
 	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/topology/render"
@@ -34,6 +35,9 @@ type mapFlags struct {
 	hosts   bool
 	ascii   bool
 	save    bool
+	rescan  bool
+	// path is the snapshot file drawn, when one was loaded.
+	path string
 }
 
 func (mf *mapFlags) register(cmd *cobra.Command) {
@@ -45,6 +49,27 @@ func (mf *mapFlags) register(cmd *cobra.Command) {
 	f.BoolVar(&mf.hosts, "hosts", false, "list unmanaged end hosts one by one in the text and mermaid views")
 	f.BoolVar(&mf.ascii, "ascii", false, "draw the tree with ASCII only (the default when output is not a terminal)")
 	f.BoolVar(&mf.save, "save", false, "save the snapshot under the state directory for later --from latest")
+	f.BoolVar(&mf.rescan, "rescan", false, "read the targets even when a saved snapshot exists")
+}
+
+// live reports whether the map is read from the targets: when asked to
+// (--rescan, --save, a target selection or -m), or when the network has no
+// saved snapshot. Otherwise nav map draws the latest snapshot, as saved by
+// nav discover or nav map --save, and contacts nothing.
+func (mf *mapFlags) live(cmd *cobra.Command) bool {
+	if mf.from != "" {
+		return false
+	}
+	if mf.rescan || mf.save {
+		return true
+	}
+	for _, f := range []string{"target", "group", "selector", "kind", "module", "ask-pass", "ask-become-pass"} {
+		if cmd.Flags().Changed(f) {
+			return true
+		}
+	}
+	_, err := topology.Latest(mf.network)
+	return err != nil
 }
 
 func newMapCmd(o *options) *cobra.Command {
@@ -54,7 +79,10 @@ func newMapCmd(o *options) *cobra.Command {
 		Short: "Draw the network: switch-to-switch links and where hosts plug in",
 		Long: `Map reads LLDP, CDP and MNDP neighbours, bridge FDB (MAC) tables, ARP,
 interfaces and bonds from the selected targets (MikroTik, SNMP and Linux),
-stitches them into one topology and draws it. Every link says how it is
+stitches them into one topology and draws it. When the network has a saved
+snapshot (from nav discover or nav map --save) and no targets are named,
+nav map draws that snapshot and contacts nothing; --rescan reads the
+targets again. Every link says how it is
 known: confirmed (both ends agree), reported (one end saw it), inferred
 (a MAC learned on an edge port) or assumed (ARP only). Read-only.
 
@@ -65,7 +93,9 @@ or csv.`,
   nav map -g lab --hosts
   nav map -o dot | dot -Tsvg > map.svg
   nav map -o mermaid > map.md
-  nav map --save && nav map --from latest -o json`,
+  nav map --save && nav map --from latest -o json
+  nav map --rescan
+  nav map check`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{formatsAnnotation: mapFormats},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -85,7 +115,7 @@ or csv.`,
 		},
 	}
 	lf.register(links)
-	cmd.AddCommand(links)
+	cmd.AddCommand(links, newMapCheckCmd(o))
 	return cmd
 }
 
@@ -137,8 +167,17 @@ func (o *options) renderFormat(w io.Writer, f output.Format, v any) error {
 // snapshot reads the selected targets' Mappers and builds the map, or
 // loads a saved one. failed reports that some target could not be read.
 func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapshot, failed bool, err error) {
-	if mf.from != "" {
+	if !mf.live(cmd) {
 		path := mf.from
+		if path == "" {
+			path = "latest"
+			defer func() {
+				if s != nil {
+					_, _ = fmt.Fprintf(o.stderr, "note: drawing the %s snapshot saved %s; --rescan reads the targets\n",
+						mf.network, s.FinishedAt.Local().Format("2006-01-02 15:04"))
+				}
+			}()
+		}
 		if path == "latest" {
 			if path, err = topology.Latest(mf.network); err != nil {
 				return nil, false, err
@@ -147,6 +186,7 @@ func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapsh
 		if s, err = topology.Load(path); err != nil {
 			return nil, false, err
 		}
+		mf.path = path
 		if mf.root != "" {
 			d, ok := s.Find(mf.root)
 			if !ok {
@@ -161,8 +201,29 @@ func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapsh
 	if err != nil {
 		return nil, false, err
 	}
-	var obs []*topology.Observations
-	var warns []string
+	obs, warns, failed := observations(results, targets)
+	if len(obs) == 0 {
+		if len(warns) == 0 {
+			return nil, false, fmt.Errorf("no targets selected")
+		}
+		return nil, false, fmt.Errorf("no target could be mapped:\n  %s", strings.Join(warns, "\n  "))
+	}
+	s = topology.Build(obs, topology.BuildOptions{Network: mf.network, Root: mf.root, StartedAt: started, Warnings: warns})
+	if mf.save {
+		path, err := topology.Save(s)
+		if err != nil {
+			return nil, false, fmt.Errorf("save snapshot: %w", err)
+		}
+		mf.path = path
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "saved %s\n", path)
+	}
+	return s, failed, nil
+}
+
+// observations gathers what the Mappers saw. warns holds read errors,
+// module notes and targets no module could map; failed reports that some
+// target could not be read.
+func observations(results []engine.Result, targets []inventory.Target) (obs []*topology.Observations, warns []string, failed bool) {
 	read := map[string]bool{}
 	for _, r := range results {
 		if r.Error != "" {
@@ -193,21 +254,7 @@ func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapsh
 		slices.Sort(skipped)
 		warns = append(warns, "no module can map "+strings.Join(skipped, ", "))
 	}
-	if len(obs) == 0 {
-		if len(warns) == 0 {
-			return nil, false, fmt.Errorf("no targets selected")
-		}
-		return nil, false, fmt.Errorf("no target could be mapped:\n  %s", strings.Join(warns, "\n  "))
-	}
-	s = topology.Build(obs, topology.BuildOptions{Network: mf.network, Root: mf.root, StartedAt: started, Warnings: warns})
-	if mf.save {
-		path, err := topology.Save(s)
-		if err != nil {
-			return nil, false, fmt.Errorf("save snapshot: %w", err)
-		}
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "saved %s\n", path)
-	}
-	return s, failed, nil
+	return obs, warns, failed
 }
 
 // isTerminal reports whether w is a terminal, so the tree can use Unicode.

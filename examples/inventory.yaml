@@ -6,8 +6,10 @@
 #
 # nav map needs no settings here: it maps the selected targets with their
 # modules (MikroTik, SNMP, Linux). Its options are flags: --root, --hosts,
-# --ascii, --network, --save, --from <file|latest>, -o text|table|json|
-# yaml|dot|mermaid|csv.
+# --ascii, --network, --save, --rescan, --from <file|latest>, -o text|table|
+# json|yaml|dot|mermaid|csv. Once nav discover (or nav map --save) has saved
+# a snapshot, nav map, nav map check and nav check use it without contacting
+# anything. nav discover's settings are the discovery section at the end.
 defaults:
   transport: ssh
   user: admin
@@ -123,3 +125,24 @@ targets:
     kubeconfig: ~/.kube/config
     context: prod
     labels: {site: dc1, env: prod}
+
+# nav discover: maps the selected targets, follows their LLDP/CDP/MNDP
+# neighbours within a scope, saves the map and proposes new RouterOS and
+# Linux targets (--write adds them under targets above). Flags: -t/-g/-l
+# seeds, --network <name>, --scope <cidr>, --depth N, --root, --write,
+# --yes. Every setting here is optional.
+discovery:
+  networks:
+    dc1:                              # nav discover --network dc1
+      scope: [10.0.0.0/16]            # hard boundary; default: the mapped devices' subnets
+      depth: 2                        # neighbour hops (default 3)
+  # Tried in order on a neighbour that is not in the inventory. Without an
+  # entry for its platform nav never logs in to it; it is only proposed.
+  # A bare string is a credential reference; user and transport default to
+  # defaults above.
+  credentials:
+    routeros: [keyring:mikrotik-ro, {user: nav-ro, credentials: "file:~/.ssh/navigator_ed25519"}]
+    linux: [agent]
+  ignore:                             # never contacted or proposed
+    - 10.0.0.250
+    - 10.0.99.0/28

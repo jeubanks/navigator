@@ -1,0 +1,8 @@
+pass topology.loop                          no device hears itself and the links form no loop
+skip topology.native-vlan-mismatch          no link has the native VLAN known on both ends
+skip topology.speed-mismatch                no link has the speed known on both ends
+skip topology.duplex-mismatch               no link has the duplex known on both ends
+skip topology.mtu-mismatch                  no link has the MTU known on both ends
+skip topology.vlan-mismatch                 no link has the tagged VLAN list known on both ends
+warn topology.one-sided-neighbor     core   core sfp1 hears leaf sfp2, but leaf does not list core as a neighbour (discovery off or filtered on that port?)
+skip topology.lag-incomplete                no LAGs on the map

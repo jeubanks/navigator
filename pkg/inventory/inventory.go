@@ -4,6 +4,7 @@ package inventory
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"sort"
 	"time"
@@ -101,8 +102,51 @@ type SSHSettings struct {
 
 // Inventory is the parsed inventory file.
 type Inventory struct {
-	Defaults Defaults `json:"defaults" yaml:"defaults"`
-	Targets  []Target `json:"targets" yaml:"targets"`
+	Defaults  Defaults  `json:"defaults" yaml:"defaults"`
+	Targets   []Target  `json:"targets" yaml:"targets"`
+	Discovery Discovery `json:"discovery,omitempty" yaml:"discovery,omitempty"`
+}
+
+// Discovery holds the optional settings of nav discover.
+type Discovery struct {
+	// Networks name parts of the estate. nav discover --network <name>
+	// crawls within that network's scope and files its snapshots under
+	// the name.
+	Networks map[string]Network `json:"networks,omitempty" yaml:"networks,omitempty"`
+	// Credentials are tried in order, per detected platform, on a
+	// neighbour that is not in the inventory. Without an entry for its
+	// platform nav does not log in to it and it stays a proposal.
+	Credentials map[string][]Login `json:"credentials,omitempty" yaml:"credentials,omitempty"`
+	// Ignore lists addresses and CIDRs discovery never contacts or
+	// proposes.
+	Ignore []string `json:"ignore,omitempty" yaml:"ignore,omitempty"`
+}
+
+// Network is one named network for discovery.
+type Network struct {
+	// Scope lists CIDRs crawl may contact. It is a hard boundary.
+	Scope []string `json:"scope,omitempty" yaml:"scope,omitempty"`
+	// Depth is how many neighbour hops crawl follows (default 3).
+	Depth int `json:"depth,omitempty" yaml:"depth,omitempty"`
+}
+
+// Login is one way to log in to a discovered device: a credential
+// reference, and optionally the user and transport (default: the
+// inventory defaults). In YAML a bare string is a credential reference.
+type Login struct {
+	User        string `json:"user,omitempty" yaml:"user,omitempty"`
+	Credentials string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
+	Transport   string `json:"transport,omitempty" yaml:"transport,omitempty"`
+}
+
+// UnmarshalYAML accepts a bare credential reference or a mapping.
+func (l *Login) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		l.Credentials = n.Value
+		return nil
+	}
+	type plain Login
+	return n.Decode((*plain)(l))
 }
 
 // Load reads and validates an inventory file.
@@ -131,6 +175,25 @@ func Parse(b []byte) (*Inventory, error) {
 }
 
 func (inv *Inventory) validate() error {
+	for _, ig := range inv.Discovery.Ignore {
+		if _, err := ParseAddrOrPrefix(ig); err != nil {
+			return fmt.Errorf("inventory: discovery.ignore: %w", err)
+		}
+	}
+	for name, n := range inv.Discovery.Networks {
+		for _, sc := range n.Scope {
+			if _, err := ParseAddrOrPrefix(sc); err != nil {
+				return fmt.Errorf("inventory: discovery.networks.%s.scope: %w", name, err)
+			}
+		}
+	}
+	for p, ls := range inv.Discovery.Credentials {
+		for _, l := range ls {
+			if l.Credentials == "" && l.User == "" {
+				return fmt.Errorf("inventory: discovery.credentials.%s has an empty entry", p)
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for i, t := range inv.Targets {
 		if t.Name == "" {
@@ -201,4 +264,16 @@ func (inv *Inventory) Groups() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ParseAddrOrPrefix reads a CIDR or a single address (as a /32 or /128).
+func ParseAddrOrPrefix(s string) (netip.Prefix, error) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("%q is not an address or CIDR", s)
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }

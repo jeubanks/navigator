@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jeubanks/navigator/pkg/inventory"
@@ -39,6 +40,30 @@ func loadFixture(t testing.TB, dir string) map[string][]record {
 	return out
 }
 
+// monitorFixture holds "/interface ethernet monitor <running ports> once".
+const monitorFixture = "interface-ethernet-monitor.json"
+
+// loadMonitor reads the monitor fixture into records by port name.
+func loadMonitor(t testing.TB, dir string) map[string]record {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, monitorFixture))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, err := decodeRecords(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]record{}
+	for _, r := range rs {
+		out[r["name"]] = r
+	}
+	return out
+}
+
 // cliHandler answers the module's :serialize commands from a testdata
 // directory, and anything else like RouterOS answers an unknown command.
 func cliHandler(t testing.TB, dir string) (sshtest.Handler, *[]string) {
@@ -51,6 +76,9 @@ func cliHandler(t testing.TB, dir string) (sshtest.Handler, *[]string) {
 	return func(_ context.Context, cmd string, stdout, _ io.Writer) int {
 		seen = append(seen, cmd)
 		file, ok := byCmd[cmd]
+		if strings.HasPrefix(cmd, ":put [:serialize to=json [/interface ethernet monitor ") {
+			file, ok = filepath.Join(dir, monitorFixture), true
+		}
 		if !ok {
 			t.Errorf("unexpected command %q", cmd)
 			_, _ = io.WriteString(stdout, "bad command name x (line 1 column 1)\n")
