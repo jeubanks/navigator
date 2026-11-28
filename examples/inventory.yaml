@@ -17,7 +17,10 @@ defaults:
   # credentials: agent               # never applied to snmp targets
   # become_credentials: password     # sudo: password, keyring:<name> or ssh
   ssh:
-    known_hosts: [~/.ssh/known_hosts]
+    # Default: ~/.ssh/known_hosts with no project; in a project, the site's
+    # own known_hosts (nav known-hosts add/import), so customers that reuse
+    # the same addresses never share host keys. Setting this overrides both.
+    # known_hosts: [~/.ssh/known_hosts]
     connect_timeout: 10s
     # port: 22
     # keepalive: 30s
@@ -228,3 +231,13 @@ discovery:
   ignore:                             # never contacted or proposed
     - 10.0.0.250
     - 10.0.99.0/28
+
+# nav diff and nav baseline: facts that change on their own (uptime,
+# counters, usage) are always left out unless --all; these patterns leave
+# out more. A pattern without a dot matches any one segment of a dotted
+# fact key; with a dot it matches the whole key. --ignore adds more for
+# one run.
+drift:
+  ignore:
+    - "routes"                        # every routes.* key
+    - "system.kernel"                 # one exact key

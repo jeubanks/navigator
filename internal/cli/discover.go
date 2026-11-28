@@ -344,7 +344,11 @@ func (o *options) runDiscover(cmd *cobra.Command, df *discoverFlags) error {
 		bo.Gateway = plan.gatewayText()
 	}
 	s := topology.Build(obs, bo)
-	path, err := topology.Save(s)
+	st, err := o.store()
+	if err != nil {
+		return err
+	}
+	path, err := st.Save(s)
 	if err != nil {
 		return fmt.Errorf("save snapshot: %w", err)
 	}
@@ -572,22 +576,6 @@ func (o *options) printDiscover(cmd *cobra.Command, rep *discoverReport) error {
 	return nil
 }
 
-// inventoryFile is the inventory path nav reads, or "" when it fell back
-// to the built-in localhost.
-func (o *options) inventoryFile() string {
-	path := o.inventoryPath
-	if path == "" {
-		path = os.Getenv("NAVIGATOR_INVENTORY")
-	}
-	if path == "" {
-		if _, err := os.Stat(DefaultInventory); err != nil {
-			return ""
-		}
-		path = DefaultInventory
-	}
-	return path
-}
-
 // writeProposals adds the proposals that have an address to the inventory
 // file, after showing them and asking unless --yes. With starter set there
 // is no inventory file yet: a new one is written from inventory.Starter.
@@ -625,7 +613,7 @@ func (o *options) writeProposals(cmd *cobra.Command, df *discoverFlags, inv *inv
 	}
 	path := o.inventoryFile()
 	if path == "" {
-		path = DefaultInventory
+		path = o.newInventoryPath()
 	}
 	var src []byte
 	if starter != nil {

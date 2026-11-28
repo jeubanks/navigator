@@ -182,13 +182,13 @@ func TestBuildFoldsLAGMembers(t *testing.T) {
 }
 
 func TestStoreRoundTrip(t *testing.T) {
-	t.Setenv("NAVIGATOR_STATE_DIR", t.TempDir())
-	if _, err := Latest("lab"); err == nil {
+	st := Store{Dir: t.TempDir()}
+	if _, err := st.Latest("lab"); err == nil {
 		t.Fatal("Latest with no snapshots succeeded")
 	}
 	s := Build(lab(), BuildOptions{Network: "Lab A"})
 	s.FinishedAt = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	path, err := Save(s)
+	path, err := st.Save(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,10 +196,10 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Errorf("path = %s", path)
 	}
 	s.FinishedAt = s.FinishedAt.Add(time.Hour)
-	if _, err := Save(s); err != nil {
+	if _, err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	latest, err := Latest("Lab A")
+	latest, err := st.Latest("Lab A")
 	if err != nil || filepath.Base(latest) != "20261128T130000Z.json" {
 		t.Fatalf("latest = %s, %v", latest, err)
 	}

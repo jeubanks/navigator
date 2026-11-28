@@ -44,7 +44,13 @@ starts one.
 `nav tui` browses the inventory, collects facts and runs checks on one target
 or the whole list, and draws the latest saved map with its topology checks;
 it only reads, and its bottom line shows the matching `nav` command.
-Kubernetes is a registered stub. Apply, drift and reports come later.
+Projects keep customers apart: each project has sites, and each site its
+own inventory, saved maps, saved runs and baselines (`nav project`,
+`nav site`, `--project`/`--site`). `nav baseline save` records the targets'
+config, facts, check results and maps, and `nav diff` shows what drifted
+since, against the targets now, the latest saved runs or another baseline,
+with exit code 2 on drift for CI; the TUI's Drift view does the same.
+Kubernetes is a registered stub. Apply and reports come later.
 
 ## Quick start
 
@@ -64,13 +70,61 @@ make build
 ./bin/nav scan auto                   # sweep this machine's subnets, no credentials
 ./bin/nav discover --range auto --write   # no inventory yet: sweep, then start navigator.yaml
 ./bin/nav map check                   # loops, VLAN/MTU/speed/duplex mismatches
-./bin/nav tui                         # terminal UI: inventory, facts, checks, map
+./bin/nav tui                         # terminal UI: inventory, facts, checks, map, drift
+./bin/nav baseline save golden        # record config, facts, checks and maps
+./bin/nav diff golden                 # what changed since; exit 2 on drift
 ```
+
+### Projects, sites and baselines
+
+Consultants and teams that look after several customers keep each one in
+a project, with a site per location or network. A site has its own
+inventory, maps, runs, baselines and SSH `known_hosts`, and a project reads
+`keyring:<name>` passwords from its own keyring service
+(`navigator/<project>`), so nothing crosses between customers, even when
+they use the same private addresses:
+
+```sh
+./bin/nav project add acme --description "ACME Corp" --import ./navigator.yaml --site hq --use
+./bin/nav site add branch-2 --inventory ~/clients/acme/branch2.yaml   # use a file in place
+./bin/nav project list                 # * marks the current project
+./bin/nav project show                 # project, site, inventory, data dir, keyring service
+./bin/nav --project globex --site dc1 check     # one command elsewhere
+./bin/nav keyring set switch-admin     # stored for the current project only
+./bin/nav known-hosts import           # copy keys ~/.ssh/known_hosts already trusts for this site
+./bin/nav known-hosts add -g switches  # or fetch, show the fingerprint, and ask
+./bin/nav known-hosts list
+./bin/nav project use --none           # back to ./navigator.yaml (the default project)
+```
+
+The project and site come from `--project`/`--site`, then
+`NAVIGATOR_PROJECT`/`NAVIGATOR_SITE`, then `nav project use`. With none,
+nav works exactly as before: `./navigator.yaml` or `-i`, with data straight
+under the state directory. `nav project add --dir <path>` keeps a project's
+data elsewhere (an encrypted volume, say), and `--state-dir` or
+`NAVIGATOR_STATE_DIR` moves the whole state directory.
+
+Baselines and drift, per site:
+
+```sh
+./bin/nav baseline save before-upgrade --note "pre RouterOS 7.16"
+./bin/nav baseline list
+./bin/nav diff before-upgrade                    # against the targets now (read-only)
+./bin/nav collect --save && ./bin/nav check --save
+./bin/nav diff before-upgrade latest             # against the latest saved runs and maps
+./bin/nav diff before-upgrade after-upgrade --only checks,map -o json
+./bin/nav map diff                               # latest map against the one before
+```
+
+`nav diff` reports config (inventory), facts, check status and map
+(devices and links) changes. Uptime, counters and usage are left out
+unless `--all`; `--ignore` and `drift.ignore` in the inventory leave out
+more. Exit code `2` when anything changed.
 
 Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default
 `./navigator.yaml`), `-o/--output table|json|yaml` (`nav map` also takes
 `text`, `dot`, `mermaid` and `csv`), `--concurrency`,
-`--timeout`, `-v`.
+`--timeout`, `-v`, `--project`, `--site` and `--state-dir`.
 
 Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
 `--kind`, and `-m/--module` for `collect`, `check` and `map`. `nav map` adds
@@ -81,12 +135,15 @@ Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
 the sweep flags `--range <cidr|a-b|auto>`, `--timing cautious|balanced|aggressive`,
 `--ports`, `--icmp`, `--snmp <ref>`, `--no-mndp` and `--no-identify`, which
 `nav scan <range|auto>...` takes too;
-`nav check` adds `--network` and `--no-topology`; `nav tui` takes the
-selection flags, `-m`, `-k`, `-K`, `--network` and `--ascii`. Snapshots live in `$XDG_STATE_HOME/navigator` or
+`nav check` adds `--network`, `--no-topology` and `--save` (`nav collect`
+takes `--save` too); `nav tui` takes the
+selection flags, `-m`, `-k`, `-K`, `--network` and `--ascii`. Snapshots,
+projects, runs and baselines live in `$XDG_STATE_HOME/navigator` or
 `~/.local/state/navigator` (`%LocalAppData%\navigator` on Windows;
-`NAVIGATOR_STATE_DIR` overrides).
+`--state-dir` or `NAVIGATOR_STATE_DIR` overrides).
 
-Exit codes: `0` ok, `1` error, `2` a check failed or a target errored.
+Exit codes: `0` ok, `1` error, `2` a check failed, a target errored, or
+`nav diff` found drift.
 
 SSH logins use keys by default. For hosts without a key, set
 `credentials: password` to be prompted once per user and host, or store the

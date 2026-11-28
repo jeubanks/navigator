@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jeubanks/navigator/internal/tui"
+	"github.com/jeubanks/navigator/pkg/drift"
 	"github.com/jeubanks/navigator/pkg/engine"
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
@@ -55,15 +55,7 @@ collect and check run from the TUI.`,
 					return fmt.Errorf("unknown module %q", m)
 				}
 			}
-			path := o.inventoryPath
-			if path == "" {
-				path = os.Getenv("NAVIGATOR_INVENTORY")
-			}
-			if path == "" {
-				if _, err := os.Stat(DefaultInventory); err == nil {
-					path = DefaultInventory
-				}
-			}
+			path := o.inventoryFile()
 			// The TUI owns the terminal: prompts go through it, and notes
 			// and logs that would print over it are dropped (results
 			// carry the errors).
@@ -72,6 +64,10 @@ collect and check run from the TUI.`,
 			o.stderr = io.Discard
 			o.log = slog.New(slog.DiscardHandler)
 			b := &tuiBackend{o: o, rf: rf, inv: inv, timeoutSet: cmd.Flags().Changed("timeout")}
+			sc, err := o.currentScope()
+			if err != nil {
+				return err
+			}
 			return runTUI(cmd.Context(), tui.Config{
 				Backend:       b,
 				Targets:       targets,
@@ -81,6 +77,8 @@ collect and check run from the TUI.`,
 				Network:       network,
 				ASCII:         ascii,
 				Prompter:      prompter,
+				Scope:         sc.Label(),
+				Drift:         b,
 			})
 		},
 	}
@@ -151,7 +149,11 @@ func (b *tuiBackend) Check(ctx context.Context, targets []inventory.Target, netw
 }
 
 func (b *tuiBackend) Snapshot(network string) (*topology.Snapshot, string, error) {
-	path, err := topology.Latest(network)
+	st, err := b.o.store()
+	if err != nil {
+		return nil, "", err
+	}
+	path, err := st.Latest(network)
 	if err != nil {
 		return nil, "", err
 	}
@@ -179,4 +181,19 @@ func (b *tuiBackend) Modules(t inventory.Target) []string {
 		out = append(out, fmt.Sprintf("%s (%s)", m.Info().Name, strings.Join(module.Capabilities(m), ", ")))
 	}
 	return out
+}
+
+// Baselines lists the site's baselines, as nav baseline list does.
+func (b *tuiBackend) Baselines() ([]*drift.Baseline, error) {
+	sc, err := b.o.currentScope()
+	if err != nil {
+		return nil, err
+	}
+	return drift.Baselines(sc.BaselinesDir())
+}
+
+// Diff compares a baseline as nav diff does, over the TUI's -m, -k and -K.
+func (b *tuiBackend) Diff(ctx context.Context, from, to string) (*drift.Report, error) {
+	df := &diffFlags{run: *b.rf}
+	return b.o.diff(ctx, b.timeoutSet, false, df, from, to)
 }

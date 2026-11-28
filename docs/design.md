@@ -165,10 +165,11 @@ the engine.
   capped (`max_sessions`, default 8, below OpenSSH's default of 10).
   Keepalives (default 30s) detect dead connections, and a `Run` on a dropped
   connection redials once.
-- **Host keys:** verified against `known_hosts` (default
-  `~/.ssh/known_hosts`), never skipped. An unknown host fails with its
-  fingerprint and an `ssh-keyscan` hint; a changed key fails with a mismatch
-  error. The client only offers host key algorithms that `known_hosts` holds
+- **Host keys:** verified against `known_hosts`, never skipped:
+  `--known-hosts`, then `defaults.ssh.known_hosts`, then in a project the
+  site's own `known_hosts`, else `~/.ssh/known_hosts`. An unknown host fails
+  with its fingerprint and a hint (`nav known-hosts add` in a project,
+  `ssh-keyscan` otherwise); a changed key fails with a mismatch error. The client only offers host key algorithms that `known_hosts` holds
   for the host, so a server with several key types still verifies.
 - **Auth:** see Credentials. Passwords go through both the `password` and
   `keyboard-interactive` methods (PAM setups often allow only the latter);
@@ -219,14 +220,20 @@ nav discover         [-t seeds] [--scope cidr] [--depth N] [--write]
 nav map              [--rescan] [-o text|dot|mermaid|csv|...]
 nav map links | check
 nav plan / apply     (planned)
-nav diff / baseline  (planned)
+nav project          list | add | use | show | remove
+nav site             list | add | use | default | remove
+nav baseline         save | list | show | delete
+nav diff             <from> [<to>]          # exit 2 on drift
+nav map diff         [<from> [<to>]]
+nav runs list
+nav known-hosts      list | add | import | remove
 nav report           (planned: markdown, html)
 nav tui              inventory, facts, checks and saved map views
 nav completion       bash|zsh|fish|powershell
 ```
 
 Exit codes: `0` success, `1` usage or runtime error, `2` one or more checks
-failed or a target errored.
+failed, a target errored, or `nav diff` / `nav map diff` found drift.
 
 ## TUI
 
@@ -237,7 +244,7 @@ holds no collection or check logic: it talks to a `tui.Backend` that
 read-only: collect and check are read-only operations, and the map view
 draws saved snapshots without contacting anything.
 
-Views (keys `1`-`4`):
+Views (keys `1`-`5`). The header names the current project and site.
 
 - **Inventory**: the selected targets, filtered with `/` (words match name,
   address, kind, platform, transport or group; `key=value` matches labels),
@@ -252,15 +259,18 @@ Views (keys `1`-`4`):
 - **Map**: the network's latest saved snapshot as the `nav map` tree, the
   links table or the topology findings (`v`), per network (`n`), with
   hosts listed on `H`.
+- **Drift**: the site's baselines; `enter` diffs the selected one with the
+  latest saved runs and maps (contacts nothing), `d` with the targets now
+  (the read-only collect and check of `nav diff`).
 
 Password prompts (SSH, sudo, SNMP) appear inside the TUI with the input
 hidden, one at a time; esc skips one and fails that run. Esc also cancels a
 running collect or check. The bottom line always shows the equivalent CLI
 command, which keeps the two in sync and teaches scripting.
 
-Later: a navigable, collapsible map tree with a device detail pane, a diff
-view for plans and drift with apply behind a confirmation, and report
-preview and export.
+Later: a navigable, collapsible map tree with a device detail pane, a plan
+view with apply behind a confirmation, switching project or site inside
+the TUI, and report preview and export.
 
 ## Inventory and targeting
 
@@ -522,12 +532,96 @@ Table output is for people; JSON and YAML are stable for scripts and CI.
 Reports (`nav report`) render collected facts and check results to
 Markdown and HTML through `text/template` and `html/template`.
 
+## Projects and sites
+
+Navigator is used by teams and consultants across many customers, so data
+is kept apart by **project** (a customer or engagement) and **site** (a
+location or network of it). `pkg/workspace` lays them out under the state
+directory:
+
+```
+<state>/context.yaml                          nav project use
+<state>/scans/ runs/ baselines/               the default project
+<state>/projects/<p>/project.yaml
+<state>/projects/<p>/sites/<s>/site.yaml
+<state>/projects/<p>/sites/<s>/navigator.yaml the site's inventory
+<state>/projects/<p>/sites/<s>/{scans,runs,baselines}/
+```
+
+The state directory is `$XDG_STATE_HOME/navigator` or
+`~/.local/state/navigator` on Linux and macOS and
+`%LocalAppData%\navigator` on Windows; `--state-dir` or
+`NAVIGATOR_STATE_DIR` moves it. A project's `dir:` (`nav project add
+--dir`) keeps its sites elsewhere, and a site's `inventory:` (`--inventory`)
+uses an inventory file in place, such as a git checkout.
+
+Selection, strongest first: `--project`/`--site`, `NAVIGATOR_PROJECT`/
+`NAVIGATOR_SITE`, then the saved context. A site alone applies to the
+project of the next source down; a project alone uses its default site.
+With no project, nav behaves as it always has (the **default project**):
+`-i`, `NAVIGATOR_INVENTORY` or `./navigator.yaml`, and the built-in
+localhost when there is none, with data straight under the state
+directory, so existing saved maps keep working. Inside a project, `-i` and
+`NAVIGATOR_INVENTORY` still pick the inventory file (nav notes it), but
+data is saved to the selected site.
+
+Separation:
+
+- Names are lowercase letters, digits, `-` and `_`, so a name is always
+  one directory and never collides on a case-insensitive file system.
+- Maps, runs and baselines are read and written only in the selected
+  site; nav never looks across sites or projects.
+- Inventories still hold only credential references. `keyring:<name>`
+  reads the keyring service `navigator/<project>` inside a project
+  (`navigator` in the default project), and `nav keyring set` writes there,
+  so one customer's stored password is never tried on another's device.
+  `shared_keyring: true` in `project.yaml` (`--shared-keyring`) opts out.
+- Files are written `0600` in `0700` directories.
+
+- SSH host keys: each site has its own `known_hosts`, and a project site
+  never reads `~/.ssh/known_hosts` (unless its inventory sets
+  `defaults.ssh.known_hosts`), because customers reuse the same private
+  addresses and one customer's 10.0.0.1 must never vouch for another's.
+  `nav known-hosts list` shows what is trusted; `add` fetches a key without
+  logging in, shows the fingerprint and asks (`--yes` skips the question),
+  skips a key already trusted and refuses one that changed; `import` copies
+  the keys `~/.ssh/known_hosts` already holds for the site's SSH targets
+  (hashed lines too); `remove` forgets a host.
+
 ## Baselines and drift
 
-`nav baseline save` stores facts and config for selected targets as a
-named snapshot. `nav diff --baseline <name>` collects again and shows
-what changed, with ignore rules for volatile keys (uptime, counters). The
-same diff engine powers plan output.
+`pkg/drift` saves and compares **states**. A state has up to four
+sections: `config` (the targets as resolved from the inventory), `facts`
+(collect results), `checks` (check results, including the topology checks
+from the latest map, as `nav check` runs them) and `map` (the latest saved
+snapshot of each network). A section a state did not capture is null and
+never compared, so a check-only run compared with a baseline compares
+checks only.
+
+- `nav baseline save <name>` collects and checks the selected targets
+  (read-only) and stores the state with the latest saved maps as
+  `baselines/<name>.json` (`nav.baseline/v1`). `--only` limits the
+  sections, `--replace` overwrites.
+- `nav collect --save` and `nav check --save` store runs as
+  `runs/<time>-<op>.json` (`nav.run/v1`); `nav runs list` lists them.
+- `nav diff <from> [<to>]` compares a baseline, `latest` (the latest saved
+  runs and maps with the inventory now), `live` (read the targets now; the
+  default `<to>`) or a file. Against `live`, the baseline's targets are read
+  again unless a selection is given, and only the sections the baseline
+  has are read.
+- `nav map diff` compares two map snapshots, by default the latest with the
+  one before.
+
+Changes are `added`, `removed` or `changed`, per section, target and item:
+fact keys flattened as in `nav collect` (`linux:system.kernel`), check IDs
+whose status changed (`--messages` also reports message-only changes),
+target fields, and map devices (by ID, with their role, vendor, model,
+version, serial and addresses) and links (by their two ends, with kind,
+confidence and VLANs). A target that errored on either side reports the
+error, not every fact as removed. Volatile fact keys (uptime, counters,
+usage, load) are left out unless `--all`; `--ignore` and the inventory's
+`drift.ignore` leave out more. Table, JSON and YAML output; exit code 2
+on drift. The same comparison will power plan output.
 
 ## Testing
 
@@ -568,5 +662,5 @@ same diff engine powers plan output.
 | 11 | Basic TUI: inventory, check results and map tree views | done: `nav tui` with Inventory, Facts, Checks and Map views over a CLI-implemented backend, in-TUI password prompts, teatest tests |
 | 12 | Network sweep (`nav scan`, `nav discover --range`), OS neighbour tables, identify and OUI, MNDP listener | done: `nav scan`, `nav discover --range` (auto with no inventory) and a starter `navigator.yaml` from `--write`; TCP connect, optional unprivileged ICMP, ARP tables on Linux/macOS/Windows, SSH/HTTP/TLS/rDNS identify, SNMP sysDescr with discovery credentials, MNDP, classification. Not yet: OUI vendors, network identity from the gateway MAC, adaptive timeouts |
 | 13 | Plan/apply with backup, rollback and audit log | planned |
-| 14 | Baselines, drift and reports (adds `nav map diff`) | planned |
+| 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view, per-site SSH known_hosts (`nav known-hosts`). Not yet: reports |
 | 15 | goreleaser, completions, docs | planned |

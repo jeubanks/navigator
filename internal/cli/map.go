@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jeubanks/navigator/pkg/drift"
 	"github.com/jeubanks/navigator/pkg/engine"
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/output"
@@ -56,7 +57,7 @@ func (mf *mapFlags) register(cmd *cobra.Command) {
 // (--rescan, --save, a target selection or -m), or when the network has no
 // saved snapshot. Otherwise nav map draws the latest snapshot, as saved by
 // nav discover or nav map --save, and contacts nothing.
-func (mf *mapFlags) live(cmd *cobra.Command) bool {
+func (mf *mapFlags) live(cmd *cobra.Command, st topology.Store) bool {
 	if mf.from != "" {
 		return false
 	}
@@ -68,7 +69,7 @@ func (mf *mapFlags) live(cmd *cobra.Command) bool {
 			return true
 		}
 	}
-	_, err := topology.Latest(mf.network)
+	_, err := st.Latest(mf.network)
 	return err != nil
 }
 
@@ -115,7 +116,7 @@ or csv.`,
 		},
 	}
 	lf.register(links)
-	cmd.AddCommand(links, newMapCheckCmd(o))
+	cmd.AddCommand(links, newMapCheckCmd(o), newMapDiffCmd(o))
 	return cmd
 }
 
@@ -167,7 +168,11 @@ func (o *options) renderFormat(w io.Writer, f output.Format, v any) error {
 // snapshot reads the selected targets' Mappers and builds the map, or
 // loads a saved one. failed reports that some target could not be read.
 func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapshot, failed bool, err error) {
-	if !mf.live(cmd) {
+	st, err := o.store()
+	if err != nil {
+		return nil, false, err
+	}
+	if !mf.live(cmd, st) {
 		path := mf.from
 		if path == "" {
 			path = "latest"
@@ -179,7 +184,7 @@ func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapsh
 			}()
 		}
 		if path == "latest" {
-			if path, err = topology.Latest(mf.network); err != nil {
+			if path, err = st.Latest(mf.network); err != nil {
 				return nil, false, err
 			}
 		}
@@ -210,7 +215,7 @@ func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapsh
 	}
 	s = topology.Build(obs, topology.BuildOptions{Network: mf.network, Root: mf.root, StartedAt: started, Warnings: warns})
 	if mf.save {
-		path, err := topology.Save(s)
+		path, err := st.Save(s)
 		if err != nil {
 			return nil, false, fmt.Errorf("save snapshot: %w", err)
 		}
@@ -265,4 +270,75 @@ func isTerminal(w io.Writer) bool {
 	}
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func newMapDiffCmd(o *options) *cobra.Command {
+	var network string
+	cmd := &cobra.Command{
+		Use:   "diff [<from> [<to>]]",
+		Short: "Show what changed on the map: devices and links added, removed or changed",
+		Long: `Diff compares two saved snapshots of a network. With no arguments it
+compares the latest snapshot with the one saved before it. <from> and <to>
+are snapshot files, "latest" or "previous". Exit code 2 when the map
+changed. nav diff compares maps inside baselines too.`,
+		Example: `  nav map diff
+  nav map diff --network lab
+  nav map diff previous latest -o json`,
+		Args: cobra.MaximumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			st, err := o.store()
+			if err != nil {
+				return err
+			}
+			refs := []string{"previous", "latest"}
+			copy(refs, args)
+			if len(args) == 1 {
+				refs[1] = "latest"
+			}
+			snaps := make([]*topology.Snapshot, 2)
+			for i, ref := range refs {
+				path := ref
+				switch ref {
+				case "latest":
+					if path, err = st.Latest(network); err != nil {
+						return err
+					}
+				case "previous":
+					latest, err := st.Latest(network)
+					if err != nil {
+						return err
+					}
+					l, err := topology.Load(latest)
+					if err != nil {
+						return err
+					}
+					if path, err = st.Before(network, l.FinishedAt); err != nil {
+						return err
+					}
+				}
+				if snaps[i], err = topology.Load(path); err != nil {
+					return err
+				}
+			}
+			rep := &drift.Report{
+				From:     "map " + snaps[0].FinishedAt.Local().Format("2006-01-02 15:04"),
+				To:       "map " + snaps[1].FinishedAt.Local().Format("2006-01-02 15:04"),
+				Compared: []string{drift.SectionMap},
+				Changes:  drift.CompareMaps(snaps[0], snaps[1]),
+			}
+			if rep.Changes == nil {
+				rep.Changes = []drift.Change{}
+			}
+			if err := o.render(cmd.OutOrStdout(), diffTable(rep)); err != nil {
+				return err
+			}
+			o.diffNote(rep)
+			if rep.Drifted() {
+				return errDrift
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&network, "network", "default", "network whose snapshots to compare")
+	return cmd
 }
