@@ -1,0 +1,6 @@
+? (10.0.0.1) at 2:0:0:0:0:1 on en0 ifscope [ethernet]
+? (10.0.0.2) at 02:00:00:00:00:02 on en0 ifscope [ethernet]
+? (10.0.0.9) at (incomplete) on en0 ifscope [ethernet]
+? (10.0.0.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]
+? (224.0.0.251) at 1:0:5e:0:0:fb on en0 ifscope permanent [ethernet]
+mdns.mcast.net (224.0.0.251) at 1:0:5e:0:0:fb on en1 ifscope permanent [ethernet]

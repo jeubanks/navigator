@@ -125,6 +125,9 @@ type Options struct {
 	// NoPasswordMethod disables the "password" method, so only
 	// keyboard-interactive (if enabled) can use Passwords.
 	NoPasswordMethod bool
+	// ServerVersion is the greeting the server sends, for example
+	// "SSH-2.0-OpenSSH_9.9". Default: the x/crypto/ssh one.
+	ServerVersion string
 }
 
 // NewServer starts a server that accepts the given client public keys and
@@ -161,6 +164,7 @@ func NewServerWithOptions(t testing.TB, h Handler, o Options) *Server {
 		return ok && subtle.ConstantTimeCompare([]byte(want), []byte(pw)) == 1
 	}
 	cfg := &ssh.ServerConfig{
+		ServerVersion: o.ServerVersion,
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if s.authorized[string(key.Marshal())] {
 				return nil, nil

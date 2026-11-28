@@ -115,6 +115,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		newRunCmd(o, "check", "Run health checks against targets"),
 		newMapCmd(o),
 		newDiscoverCmd(o),
+		newScanCmd(o),
 		newKeyringCmd(o),
 		newTUICmd(o),
 	)

@@ -124,7 +124,7 @@ func renderTarget(t Target, comments []string, indent string) string {
 	field("platform", t.Platform)
 	field("address", t.Address)
 	if t.Port != 0 {
-		field("port", fmt.Sprint(t.Port))
+		b.WriteString(in + "port: " + fmt.Sprint(t.Port) + "\n")
 	}
 	field("transport", t.Transport)
 	field("user", t.User)
