@@ -727,9 +727,11 @@ expected `checks.golden`): a line, a ring with and without STP, a self
 loop, a LAG with a member down and one split across switches, a trunk
 whose ends disagree on everything, and a one-sided neighbour.
 
-## TUI (later)
+## TUI
 
-The TUI gets a **Map** view built on the same snapshot:
+`nav tui` has a **Map** view over the latest saved snapshot of each network:
+the text tree, the links table and the topology findings, with the
+equivalent `nav map` command shown. Later it grows into:
 
 - Left: the text tree above, navigable, collapsible, filterable by VLAN,
   role and confidence.

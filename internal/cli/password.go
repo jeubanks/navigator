@@ -27,21 +27,30 @@ var readPassword = func(w io.Writer, prompt string) (string, error) {
 	return string(b), err
 }
 
-// sshPrompt asks for the password of user@addr on the terminal.
+// askPassword asks for a password: on the terminal, or through the TUI
+// when it runs.
+func (o *options) askPassword(prompt string) (string, error) {
+	if o.prompt != nil {
+		return o.prompt(prompt)
+	}
+	return readPassword(o.stderr, prompt)
+}
+
+// sshPrompt asks for the password of user@addr.
 func (o *options) sshPrompt(user, addr string) (string, error) {
-	return readPassword(o.stderr, fmt.Sprintf("%s@%s's password: ", user, addr))
+	return o.askPassword(fmt.Sprintf("%s@%s's password: ", user, addr))
 }
 
-// sudoPrompt asks for the sudo password of user@addr on the terminal.
+// sudoPrompt asks for the sudo password of user@addr.
 func (o *options) sudoPrompt(user, addr string) (string, error) {
-	return readPassword(o.stderr, fmt.Sprintf("[sudo] password for %s@%s: ", user, addr))
+	return o.askPassword(fmt.Sprintf("[sudo] password for %s@%s: ", user, addr))
 }
 
-// secrets resolves non-SSH credential references for a run, prompting on
-// the terminal for "password".
+// secrets resolves non-SSH credential references for a run, prompting
+// for "password".
 func (o *options) secrets() *transport.Secrets {
 	return &transport.Secrets{
-		Prompt:  func(label string) (string, error) { return readPassword(o.stderr, label+": ") },
+		Prompt:  func(label string) (string, error) { return o.askPassword(label + ": ") },
 		Keyring: keyringGet,
 	}
 }

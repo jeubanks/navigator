@@ -1,7 +1,7 @@
 # Navigator
 
 Navigator (`nav`) is a single Go binary for diagnosing and configuring Linux hosts,
-network switches and clusters, with a full CLI and (soon) a TUI over the same
+network switches and clusters, with a full CLI and a TUI over the same
 core library.
 
 First targets: **Linux**, **MikroTik RouterOS** switches and **Kubernetes**
@@ -36,8 +36,10 @@ links for loops spanning tree does not block, native VLAN, tagged VLAN,
 speed, duplex and MTU mismatches, one-sided neighbours and incomplete LAGs.
 `nav discover` maps the inventory, follows neighbours within a scope, saves
 the map and proposes new RouterOS and Linux targets (`--write` adds them).
-Kubernetes is a registered stub. The TUI, apply, drift and reports come
-later.
+`nav tui` browses the inventory, collects facts and runs checks on one target
+or the whole list, and draws the latest saved map with its topology checks;
+it only reads, and its bottom line shows the matching `nav` command.
+Kubernetes is a registered stub. Apply, drift and reports come later.
 
 ## Quick start
 
@@ -55,6 +57,7 @@ make build
 ./bin/nav discover                    # map, follow neighbours, save, propose targets
 ./bin/nav discover --write            # ...and add the proposals to navigator.yaml
 ./bin/nav map check                   # loops, VLAN/MTU/speed/duplex mismatches
+./bin/nav tui                         # terminal UI: inventory, facts, checks, map
 ```
 
 Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default
@@ -68,7 +71,8 @@ Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
 `--rescan` and `--from <file|latest>`; once a network has a saved snapshot,
 `nav map` with no targets named draws it without contacting anything.
 `nav discover` adds `--scope <cidr>`, `--depth N`, `--write` and `--yes`;
-`nav check` adds `--network` and `--no-topology`. Snapshots live in `$XDG_STATE_HOME/navigator` or
+`nav check` adds `--network` and `--no-topology`; `nav tui` takes the
+selection flags, `-m`, `-k`, `-K`, `--network` and `--ascii`. Snapshots live in `$XDG_STATE_HOME/navigator` or
 `~/.local/state/navigator` (`%LocalAppData%\navigator` on Windows;
 `NAVIGATOR_STATE_DIR` overrides).
 
