@@ -67,7 +67,7 @@ func TestOverSSH(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range checks {
-			if c.Status != module.StatusPass {
+			if c.Status != module.StatusPass && c.Status != module.StatusSkip {
 				t.Errorf("%s = %s: %s", c.ID, c.Status, c.Message)
 			}
 		}

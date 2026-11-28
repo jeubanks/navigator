@@ -76,8 +76,8 @@ type Defaults struct {
 }
 
 // SSHSettings tune the SSH transport for the whole inventory. Credentials
-// are never set here: the SSH agent or a target's file:<key path> reference
-// supplies them.
+// are never set here: the SSH agent, or a target's file:<key path>,
+// password or keyring:<name> reference, supplies them.
 type SSHSettings struct {
 	// Port is used by SSH targets that set no port. Default 22.
 	Port int `json:"port,omitempty" yaml:"port,omitempty"`

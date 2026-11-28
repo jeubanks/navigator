@@ -27,11 +27,14 @@ const (
 )
 
 // Thresholds for the built-in checks. Targets can override them through
-// vars: load_warn_per_cpu, mem_warn_pct, mem_fail_pct.
+// vars: load_warn_per_cpu, mem_warn_pct, mem_fail_pct, fs_warn_pct,
+// fs_fail_pct.
 const (
 	defaultLoadWarnPerCPU = 2.0
 	defaultMemWarnPct     = 10.0
 	defaultMemFailPct     = 5.0
+	defaultFSWarnPct      = 85.0
+	defaultFSFailPct      = 95.0
 )
 
 func init() { module.Register(New()) }
@@ -46,7 +49,7 @@ func New() *Module { return &Module{} }
 func (*Module) Info() module.Info {
 	return module.Info{
 		Name:            "linux",
-		Description:     "Linux host facts and health checks (load, memory)",
+		Description:     "Linux host facts (system, storage, services, users, network) and health checks",
 		Kinds:           []inventory.Kind{inventory.KindHost},
 		Platforms:       []string{"linux"},
 		DefaultPlatform: "linux",
@@ -59,11 +62,15 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 	if err != nil {
 		return nil, err
 	}
-	s, err := gather(ctx, tr)
+	r := newRunner(ctx, tr)
+	// Start the OS and unit probes alongside the core commands; the
+	// extended sections pick their commands from them.
+	r.prefetch(append([]string{CmdOSRelease, CmdUnits}, coreCommands...)...)
+	s, err := gather(r)
 	if err != nil {
 		return nil, err
 	}
-	return &module.Facts{Data: map[string]any{
+	data := map[string]any{
 		"hostname":       s.hostname,
 		"kernel":         s.kernel,
 		"cpus":           s.cpus,
@@ -72,8 +79,19 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 		"load15":         s.load[2],
 		"mem_total_kb":   s.memTotalKB,
 		"mem_avail_kb":   s.memAvailKB,
+		"swap_total_kb":  s.swapTotalKB,
+		"swap_free_kb":   s.swapFreeKB,
 		"uptime_seconds": s.uptimeSec,
-	}}, nil
+	}
+	ext := gatherExtended(r, boolVar(env.Target.Vars, "sudo"))
+	for k, v := range ext.data {
+		data[k] = v
+	}
+	if len(ext.unavailable) > 0 {
+		data["unavailable"] = ext.unavailable
+		env.Log.Debug("some linux facts unavailable", "sections", ext.unavailable)
+	}
+	return &module.Facts{Data: data}, nil
 }
 
 // Check implements module.Checker.
@@ -82,7 +100,9 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	if err != nil {
 		return nil, err
 	}
-	s, err := gather(ctx, tr)
+	r := newRunner(ctx, tr)
+	r.prefetch(append([]string{CmdDf, CmdDfInodes, CmdMounts, CmdServices}, coreCommands...)...)
+	s, err := gather(r)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +110,92 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	return []module.CheckResult{
 		checkLoad(s, floatVar(vars, "load_warn_per_cpu", defaultLoadWarnPerCPU)),
 		checkMemory(s, floatVar(vars, "mem_warn_pct", defaultMemWarnPct), floatVar(vars, "mem_fail_pct", defaultMemFailPct)),
+		checkFilesystems(r, floatVar(vars, "fs_warn_pct", defaultFSWarnPct), floatVar(vars, "fs_fail_pct", defaultFSFailPct)),
+		checkServices(r),
 	}, nil
+}
+
+// checkFilesystems fails when a filesystem is nearly out of space or inodes,
+// and warns when one is mounted read-only.
+func checkFilesystems(run *runner, warnPct, failPct float64) module.CheckResult {
+	r := module.CheckResult{ID: "linux.filesystems", Status: module.StatusPass}
+	o := run.get(CmdDf)
+	if o.err != nil || strings.TrimSpace(o.stdout) == "" {
+		r.Status = module.StatusSkip
+		if err := o.failure(CmdDf); err != nil {
+			r.Message = "cannot read filesystems: " + err.Error()
+		} else {
+			r.Message = "cannot read filesystems: df printed nothing"
+		}
+		return r
+	}
+	fss := parseFilesystems(o.stdout, run.get(CmdDfInodes).stdout, run.get(CmdMounts).stdout)
+	var worst float64
+	var worstAt string
+	var problems []string
+	for _, fs := range fss {
+		mp := fs["mountpoint"].(string)
+		for _, k := range []string{"used_pct", "inodes_used_pct"} {
+			p, ok := fs[k].(float64)
+			if !ok {
+				continue
+			}
+			if p > worst {
+				worst, worstAt = p, mp
+			}
+			what := "space"
+			if k == "inodes_used_pct" {
+				what = "inodes"
+			}
+			switch {
+			case p >= failPct:
+				r.Status = module.StatusFail
+				problems = append(problems, fmt.Sprintf("%s %.0f%% %s used", mp, p, what))
+			case p >= warnPct:
+				if r.Status == module.StatusPass {
+					r.Status = module.StatusWarn
+				}
+				problems = append(problems, fmt.Sprintf("%s %.0f%% %s used", mp, p, what))
+			}
+		}
+		// A filesystem the kernel remounted read-only after errors is
+		// worth a warning; /boot/efi or squashfs-style mounts set ro on
+		// purpose, so only warn for the root and data mounts.
+		if ro, _ := fs["readonly"].(bool); ro && (mp == "/" || mp == "/var" || mp == "/home" || mp == "/tmp") {
+			if r.Status == module.StatusPass {
+				r.Status = module.StatusWarn
+			}
+			problems = append(problems, mp+" is read-only")
+		}
+	}
+	r.Details = map[string]any{"filesystems": len(fss), "worst_pct": worst, "worst_mountpoint": worstAt, "warn_pct": warnPct, "fail_pct": failPct}
+	if len(problems) > 0 {
+		r.Message = strings.Join(problems, "; ")
+	} else {
+		r.Message = fmt.Sprintf("%d filesystems, fullest %s at %.0f%%", len(fss), worstAt, worst)
+	}
+	return r
+}
+
+// checkServices warns when systemd has failed units.
+func checkServices(run *runner) module.CheckResult {
+	r := module.CheckResult{ID: "linux.services", Status: module.StatusPass}
+	out, err := run.ok(CmdServices)
+	if err != nil {
+		r.Status = module.StatusSkip
+		r.Message = "cannot list services: " + err.Error()
+		return r
+	}
+	svc := parseServices(out, "")
+	failed := svc["failed"].([]string)
+	r.Details = map[string]any{"failed": failed, "running": svc["running"]}
+	if len(failed) > 0 {
+		r.Status = module.StatusWarn
+		r.Message = fmt.Sprintf("%d failed: %s", len(failed), strings.Join(failed, ", "))
+		return r
+	}
+	r.Message = fmt.Sprintf("%d running, none failed", svc["running"])
+	return r
 }
 
 func checkLoad(s *snapshot, warnPerCPU float64) module.CheckResult {
@@ -128,13 +233,15 @@ func checkMemory(s *snapshot, warnPct, failPct float64) module.CheckResult {
 }
 
 type snapshot struct {
-	hostname   string
-	kernel     string
-	cpus       int
-	load       [3]float64
-	memTotalKB int64
-	memAvailKB int64
-	uptimeSec  float64
+	hostname    string
+	kernel      string
+	cpus        int
+	load        [3]float64
+	memTotalKB  int64
+	memAvailKB  int64
+	swapTotalKB int64
+	swapFreeKB  int64
+	uptimeSec   float64
 }
 
 // controllerOS is the OS nav runs on; a variable so tests can override it.
@@ -155,16 +262,20 @@ func hostTransport(ctx context.Context, env *module.Env) (transport.Transport, e
 	return tr, nil
 }
 
-func gather(ctx context.Context, tr transport.Transport) (*snapshot, error) {
+// coreCommands are the commands gather needs; any failure fails the target.
+var coreCommands = []string{CmdHostname, CmdUname, CmdNproc, CmdLoadavg, CmdMeminfo, CmdUptime}
+
+func gather(r *runner) (*snapshot, error) {
+	r.prefetch(coreCommands...)
 	run := func(cmd string) (string, error) {
-		res, err := tr.Run(ctx, cmd)
-		if err != nil {
-			return "", fmt.Errorf("%s: %w", cmd, err)
+		o := r.get(cmd)
+		if o.err != nil {
+			return "", fmt.Errorf("%s: %w", cmd, o.err)
 		}
-		if res.ExitCode != 0 {
-			return "", fmt.Errorf("%s: exit %d: %s", cmd, res.ExitCode, strings.TrimSpace(res.Stderr))
+		if o.code != 0 {
+			return "", fmt.Errorf("%s: exit %d: %s", cmd, o.code, strings.TrimSpace(o.stderr))
 		}
-		return strings.TrimSpace(res.Stdout), nil
+		return strings.TrimSpace(o.stdout), nil
 	}
 	var s snapshot
 	var err error
@@ -192,6 +303,7 @@ func gather(ctx context.Context, tr transport.Transport) (*snapshot, error) {
 	}
 	mem := parseMeminfo(out)
 	s.memTotalKB, s.memAvailKB = mem["MemTotal"], mem["MemAvailable"]
+	s.swapTotalKB, s.swapFreeKB = mem["SwapTotal"], mem["SwapFree"]
 	if out, err = run(CmdUptime); err != nil {
 		return nil, err
 	}
@@ -235,6 +347,11 @@ func parseMeminfo(s string) map[string]int64 {
 		}
 	}
 	return out
+}
+
+func boolVar(vars map[string]any, key string) bool {
+	v, _ := vars[key].(bool)
+	return v
 }
 
 func floatVar(vars map[string]any, key string, def float64) float64 {

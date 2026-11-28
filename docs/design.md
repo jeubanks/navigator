@@ -131,7 +131,7 @@ inside facts as modules mature; the generic map keeps the scaffold flexible.
 | Transport   | Used by                | Notes |
 |-------------|------------------------|-------|
 | `local`     | Linux (localhost)      | `sh -c` via `os/exec` |
-| `ssh`       | Linux, RouterOS        | `golang.org/x/crypto/ssh`, agent auth, known_hosts verification, connection reuse per target |
+| `ssh`       | Linux, RouterOS        | `golang.org/x/crypto/ssh`, key, agent and password auth, known_hosts verification, connection reuse per target |
 | RouterOS API| MikroTik               | RouterOS v7 REST (`/rest/...`) over HTTPS first; SSH CLI (`/export`, `/interface print`) as fallback for v6 |
 | kubeconfig  | Kubernetes             | `client-go` with the target's kubeconfig and context; no exec transport |
 | SNMP, gNMI/NETCONF, NX-API, eAPI | later vendors | Same `Env` pattern, new transport packages |
@@ -165,7 +165,10 @@ the engine.
   fingerprint and an `ssh-keyscan` hint; a changed key fails with a mismatch
   error. The client only offers host key algorithms that `known_hosts` holds
   for the host, so a server with several key types still verifies.
-- **Auth:** see Credentials. Passwords are not supported over SSH.
+- **Auth:** see Credentials. Passwords go through both the `password` and
+  `keyboard-interactive` methods (PAM setups often allow only the latter);
+  keyboard-interactive answers only echo-off questions, and only once, so a
+  password is never sent in reply to a visible prompt or an OTP request.
 - **Timeouts:** `connect_timeout` (default 10s) bounds TCP connect plus
   handshake, and the engine's per-target context bounds everything. When a
   context ends mid-command the session is sent `SIGKILL` and closed.
@@ -251,16 +254,66 @@ run time:
 - `agent`: SSH agent keys only.
 - `file:<path>`: one SSH private key file. Passphrase-protected keys are
   rejected with a hint to load them into the agent instead, because Navigator
-  never prompts or stores passphrases.
-- `keyring:<name>` via the OS keyring (`github.com/zalando/go-keyring`), for
-  API transports (later).
+  never prompts for or stores passphrases.
+- `password`: prompt on the terminal, echo off, once per user and address,
+  before the run starts (so prompts never interleave or eat into timeouts).
+  `--ask-pass` on `collect` and `check` applies this to every selected SSH
+  target. With no terminal the target fails with a hint to use the keyring.
+- `keyring:<name>`: the password stored under service `navigator`, account
+  `<name>`, in the OS keyring (macOS Keychain, Secret Service on Linux,
+  Windows Credential Manager) via `github.com/zalando/go-keyring`. Store it
+  with `nav keyring set <name>` (prompts twice, or `--stdin`) and remove it
+  with `nav keyring delete <name>`.
 - `env:<VAR>` for CI, for API transports (later).
 - `vault:<path>` for HashiCorp Vault (later).
 
-The SSH transport accepts only the first three and reports any other
-reference as unsupported.
+Passwords are held in memory for the pool's lifetime so a redial does not
+prompt again; a rejected password is dropped. The SSH transport reports
+`env:` and `vault:` as unsupported.
 
 Kubernetes uses whatever auth the kubeconfig context defines.
+
+## Linux module
+
+Everything is read-only, runs as the login user, and works the same on
+RHEL-family (Rocky, Alma, CentOS Stream, Fedora) and Debian-family (Debian,
+Ubuntu) hosts. It relies on tools both ship by default: iproute2 (`ip -j`,
+`ss`), util-linux (`lsblk -J`, `lscpu`), coreutils `df`, `getent` and
+systemd. The core facts (hostname, kernel, CPUs, load, memory, uptime) are
+required; every other section is best effort, so a missing tool or a
+permission error drops that section and records why under `unavailable`.
+Commands run concurrently on one connection, about two seconds for a full
+collection on a LAN host.
+
+| Fact | Source |
+|------|--------|
+| `os` (id, version, family `rhel`/`debian`/...) | `/etc/os-release` |
+| `cpu`, `virtualization`, `selinux`, `time` (timezone, NTP sync) | `lscpu`, `systemd-detect-virt`, `getenforce`, `timedatectl show` |
+| `packages` (manager, count) | `rpm -qa --nodigest --nosignature` or `dpkg-query`, picked by OS family |
+| `services` (system state, running, failed, enabled) | `systemctl` |
+| `block_devices`, `filesystems` (space, inodes, mount options) | `lsblk -J -b`, `df -PT`, `df -Pi`, `/proc/mounts` |
+| `users` (accounts in UID_MIN..UID_MAX plus root, admins in wheel/sudo, sessions) | `getent`, `/etc/login.defs`, `who` |
+| `network.interfaces` (kind, state, MTU, MAC, addresses, speed, counters) | `ip -j -d -s addr`, `/sys/class/net/*/speed` |
+| `network.bonds`, `vlans`, `bridges` | `ip -d` link info (mode, LACP rate, member MII state, VLAN id and parent) |
+| `network.routes`, `default_gateways` | `ip -j route` (v4 and v6, multipath) |
+| `network.dns` | `/etc/resolv.conf`, plus `resolvectl dns` behind systemd-resolved |
+| `network.firewall` | active backend (firewalld, ufw, nftables), and its rules with root |
+| `network.listening` | `ss -H -tulnp` |
+| `network.manager` | NetworkManager, systemd-networkd or ifupdown |
+
+Firewall rules and other users' socket owners need root. With
+`vars.sudo: true` those commands run as `sudo -n <cmd>`, which fails rather
+than prompting when sudo wants a password. Checks: `linux.load`,
+`linux.memory`, `linux.filesystems` (space or inodes over `fs_warn_pct`
+85 / `fs_fail_pct` 95, or `/`, `/var`, `/home`, `/tmp` read-only) and
+`linux.services` (warn on failed units).
+
+Tests replay recorded output through the in-process SSH server
+(`pkg/transport/sshtest`): `modules/linux/testdata/rocky10` was recorded from
+a Rocky Linux 10 VM, and `debian12` describes a Debian host with an LACP
+bond, VLANs, a bridge, systemd-resolved and ufw. Record another host with
+`NAV_RECORD_TARGET=user@host NAV_RECORD_DIR=testdata/<name> go test -run
+TestRecordFixtures ./modules/linux`.
 
 ## Concurrency and timeouts
 
@@ -328,7 +381,7 @@ same diff engine powers plan output.
 | 2 | Inventory model, loader, selectors | scaffolded |
 | 3 | Engine fan-out with timeouts and partial failure | scaffolded |
 | 4 | Local exec transport and fixture transport | scaffolded |
-| 5 | Linux diagnostic module (collect and check) | scaffolded, working over local |
+| 5 | Linux diagnostic module (collect and check) | done: system, storage, users, network; local and SSH |
 | 6 | CLI with table/JSON/YAML output | scaffolded |
 | 7 | SSH transport with agent and known_hosts | done |
 | 8 | MikroTik module: REST client, facts, interface and health checks | next |

@@ -21,6 +21,11 @@ const exampleInventory = "../../examples/inventory.yaml"
 
 func run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	return runStdin(t, "", args...)
+}
+
+func runStdin(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
 	reg := module.NewRegistry()
 	for _, m := range []module.Module{linux.New(), mikrotik.New(), kubernetes.New()} {
 		if err := reg.Register(m); err != nil {
@@ -31,6 +36,7 @@ func run(t *testing.T, args ...string) (string, error) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetIn(strings.NewReader(stdin))
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return out.String(), err

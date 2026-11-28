@@ -1,0 +1,115 @@
+{
+   "blockdevices": [
+      {
+         "name": "sda",
+         "kname": "sda",
+         "pkname": null,
+         "type": "disk",
+         "size": 274877906944,
+         "rota": true,
+         "ro": false,
+         "model": "QEMU HARDDISK",
+         "serial": "drive-scsi0",
+         "tran": null,
+         "fstype": null,
+         "mountpoint": null,
+         "children": [
+            {
+               "name": "sda1",
+               "kname": "sda1",
+               "pkname": "sda",
+               "type": "part",
+               "size": 1048576,
+               "rota": true,
+               "ro": false,
+               "model": null,
+               "serial": null,
+               "tran": null,
+               "fstype": null,
+               "mountpoint": null
+            },{
+               "name": "sda2",
+               "kname": "sda2",
+               "pkname": "sda",
+               "type": "part",
+               "size": 2147483648,
+               "rota": true,
+               "ro": false,
+               "model": null,
+               "serial": null,
+               "tran": null,
+               "fstype": "xfs",
+               "mountpoint": "/boot"
+            },{
+               "name": "sda3",
+               "kname": "sda3",
+               "pkname": "sda",
+               "type": "part",
+               "size": 272727277568,
+               "rota": true,
+               "ro": false,
+               "model": null,
+               "serial": null,
+               "tran": null,
+               "fstype": "LVM2_member",
+               "mountpoint": null,
+               "children": [
+                  {
+                     "name": "rlm-root",
+                     "kname": "dm-0",
+                     "pkname": "sda3",
+                     "type": "lvm",
+                     "size": 75161927680,
+                     "rota": true,
+                     "ro": false,
+                     "model": null,
+                     "serial": null,
+                     "tran": null,
+                     "fstype": "xfs",
+                     "mountpoint": "/"
+                  },{
+                     "name": "rlm-swap",
+                     "kname": "dm-1",
+                     "pkname": "sda3",
+                     "type": "lvm",
+                     "size": 8459911168,
+                     "rota": true,
+                     "ro": false,
+                     "model": null,
+                     "serial": null,
+                     "tran": null,
+                     "fstype": "swap",
+                     "mountpoint": "[SWAP]"
+                  },{
+                     "name": "rlm-home",
+                     "kname": "dm-2",
+                     "pkname": "sda3",
+                     "type": "lvm",
+                     "size": 189104390144,
+                     "rota": true,
+                     "ro": false,
+                     "model": null,
+                     "serial": null,
+                     "tran": null,
+                     "fstype": "xfs",
+                     "mountpoint": "/home"
+                  }
+               ]
+            }
+         ]
+      },{
+         "name": "sr0",
+         "kname": "sr0",
+         "pkname": null,
+         "type": "rom",
+         "size": 1592983552,
+         "rota": true,
+         "ro": false,
+         "model": "QEMU DVD-ROM",
+         "serial": "QM00003",
+         "tran": "ata",
+         "fstype": "iso9660",
+         "mountpoint": null
+      }
+   ]
+}

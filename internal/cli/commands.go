@@ -2,7 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -123,6 +125,7 @@ func (o *options) sshPool(inv *inventory.Inventory) *transport.SSH {
 		ConnectTimeout: d.ConnectTimeout,
 		KeepAlive:      d.KeepAlive,
 		MaxSessions:    d.MaxSessions,
+		Prompt:         o.sshPrompt,
 	}
 	if len(o.knownHosts) > 0 {
 		opts.KnownHosts = o.knownHosts
@@ -167,6 +170,7 @@ func newInventoryCmd(o *options) *cobra.Command {
 func newRunCmd(o *options, op, short string) *cobra.Command {
 	sf := &selectFlags{}
 	var modules []string
+	var ask bool
 	cmd := &cobra.Command{
 		Use:   op,
 		Short: short,
@@ -185,8 +189,16 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 			if !cmd.Flags().Changed("timeout") && inv.Defaults.Timeout > 0 {
 				timeout = inv.Defaults.Timeout
 			}
+			if ask {
+				askPass(targets)
+			}
 			pool := o.sshPool(inv)
 			defer func() { _ = pool.Close() }()
+			// Ask for passwords before the concurrent run, one prompt per
+			// user and host.
+			if err := pool.PreparePasswords(targets); err != nil {
+				return err
+			}
 			eng := engine.New(o.reg, engine.Options{
 				Concurrency: o.concurrency,
 				Timeout:     timeout,
@@ -215,6 +227,7 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 	}
 	sf.register(cmd)
 	cmd.Flags().StringSliceVarP(&modules, "module", "m", nil, "only run these modules (repeatable)")
+	cmd.Flags().BoolVarP(&ask, "ask-pass", "k", false, "prompt for SSH passwords and use password auth for every selected SSH target")
 	return cmd
 }
 
@@ -228,16 +241,71 @@ func collectTable(results []engine.Result) output.TableData {
 		if r.Facts == nil {
 			continue
 		}
-		keys := make([]string, 0, len(r.Facts.Data))
-		for k := range r.Facts.Data {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			rows = append(rows, []string{r.Target, r.Module, k, fmt.Sprint(r.Facts.Data[k])})
+		for _, kv := range flattenFacts("", r.Facts.Data) {
+			rows = append(rows, []string{r.Target, r.Module, kv[0], kv[1]})
 		}
 	}
 	return output.TableData{Head: []string{"target", "module", "key", "value"}, Body: rows, Data: results}
+}
+
+// flattenFacts turns nested facts into sorted key/value rows for tables:
+// maps become dotted keys, lists of objects are keyed by each object's
+// name (or mountpoint, or position), and lists of scalars are joined.
+func flattenFacts(prefix string, v any) [][2]string {
+	join := func(k string) string {
+		if prefix == "" {
+			return k
+		}
+		return prefix + "." + k
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Map:
+		keys := make([]string, 0, rv.Len())
+		vals := map[string]any{}
+		for _, k := range rv.MapKeys() {
+			ks := fmt.Sprint(k.Interface())
+			keys = append(keys, ks)
+			vals[ks] = rv.MapIndex(k).Interface()
+		}
+		sort.Strings(keys)
+		var out [][2]string
+		for _, k := range keys {
+			out = append(out, flattenFacts(join(k), vals[k])...)
+		}
+		if len(out) == 0 && prefix != "" {
+			out = append(out, [2]string{prefix, "-"})
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		if rv.Len() == 0 {
+			return [][2]string{{prefix, "-"}}
+		}
+		if k := rv.Type().Elem().Kind(); k != reflect.Map && k != reflect.Interface && k != reflect.Slice {
+			parts := make([]string, rv.Len())
+			for i := range parts {
+				parts[i] = fmt.Sprint(rv.Index(i).Interface())
+			}
+			return [][2]string{{prefix, strings.Join(parts, ", ")}}
+		}
+		var out [][2]string
+		for i := 0; i < rv.Len(); i++ {
+			el := rv.Index(i).Interface()
+			label := strconv.Itoa(i)
+			if m, ok := el.(map[string]any); ok {
+				for _, key := range []string{"name", "mountpoint"} {
+					if s, ok := m[key].(string); ok && s != "" {
+						label = s
+						break
+					}
+				}
+			}
+			out = append(out, flattenFacts(prefix+"["+label+"]", el)...)
+		}
+		return out
+	default:
+		return [][2]string{{prefix, fmt.Sprint(v)}}
+	}
 }
 
 func checkTable(results []engine.Result) output.TableData {

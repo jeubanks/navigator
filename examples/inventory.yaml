@@ -1,6 +1,8 @@
 # Example Navigator inventory. Secrets never go here: "credentials" is a
 # reference resolved at run time. SSH uses the agent (or default key files)
-# when credentials is empty, "agent" for agent only, or "file:<key path>".
+# when credentials is empty, "agent" for agent only, "file:<key path>",
+# "password" to prompt on the terminal, or "keyring:<name>" for a password
+# stored with: nav keyring set <name>.
 defaults:
   transport: ssh
   user: admin
@@ -26,6 +28,17 @@ targets:
     credentials: file:~/.ssh/navigator_ed25519
     vars:
       mem_warn_pct: 15
+      fs_warn_pct: 80
+      # Read firewall rules and socket owners with "sudo -n" (needs
+      # passwordless sudo for firewall-cmd/ufw/nft and ss).
+      sudo: true
+
+  - name: lab-1
+    kind: host
+    platform: linux
+    address: 10.0.10.12
+    credentials: keyring:lab-1
+    groups: [lab]
 
   - name: sw-core-1
     kind: switch

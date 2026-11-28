@@ -1,0 +1,1 @@
+[{"dst":"default","gateway":"192.0.2.1","dev":"br0","flags":["onlink"]},{"dst":"172.16.200.0/24","dev":"bond0.200","protocol":"kernel","scope":"link","prefsrc":"172.16.200.5","flags":[]},{"dst":"192.0.2.0/24","dev":"br0","protocol":"kernel","scope":"link","prefsrc":"192.0.2.10","flags":[]},{"type":"blackhole","dst":"198.51.100.0/24","protocol":"static","flags":[]}]
