@@ -57,10 +57,12 @@ func TestParseAppliesDefaults(t *testing.T) {
 
 func TestParseRejectsInvalid(t *testing.T) {
 	cases := map[string]string{
-		"no name":   "targets: [{kind: host}]",
-		"bad kind":  "targets: [{name: a, kind: toaster}]",
-		"duplicate": "targets: [{name: a, kind: host}, {name: a, kind: host}]",
-		"bad yaml":  "targets: [",
+		"no name":        "targets: [{kind: host}]",
+		"bad kind":       "targets: [{name: a, kind: toaster}]",
+		"duplicate":      "targets: [{name: a, kind: host}, {name: a, kind: host}]",
+		"bad yaml":       "targets: [",
+		"ssh no address": "defaults: {transport: ssh}\ntargets: [{name: a, kind: host}]",
+		"bad port":       "targets: [{name: a, kind: host, address: h, transport: ssh, port: 70000}]",
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -68,6 +70,28 @@ func TestParseRejectsInvalid(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+func TestParseSSHSettings(t *testing.T) {
+	inv, err := Parse([]byte(`
+defaults:
+  transport: ssh
+  ssh:
+    port: 2222
+    known_hosts: [~/.ssh/known_hosts, /etc/ssh/ssh_known_hosts]
+    connect_timeout: 5s
+    keepalive: 1m
+    max_sessions: 4
+targets:
+  - {name: a, kind: host, address: 10.0.0.1}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := inv.Defaults.SSH
+	if s.Port != 2222 || len(s.KnownHosts) != 2 || s.ConnectTimeout != 5*time.Second || s.KeepAlive != time.Minute || s.MaxSessions != 4 {
+		t.Errorf("ssh settings = %+v", s)
 	}
 }
 

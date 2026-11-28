@@ -5,7 +5,9 @@ package linux
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -53,7 +55,7 @@ func (*Module) Info() module.Info {
 
 // Collect implements module.Collector.
 func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, error) {
-	tr, err := env.Transport(ctx)
+	tr, err := hostTransport(ctx, env)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +78,7 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 
 // Check implements module.Checker.
 func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult, error) {
-	tr, err := env.Transport(ctx)
+	tr, err := hostTransport(ctx, env)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +135,24 @@ type snapshot struct {
 	memTotalKB int64
 	memAvailKB int64
 	uptimeSec  float64
+}
+
+// controllerOS is the OS nav runs on; a variable so tests can override it.
+var controllerOS = runtime.GOOS
+
+// ErrNotLinuxController is returned when the module is asked to inspect the
+// local machine and that machine is not Linux.
+var ErrNotLinuxController = errors.New("the linux module reads /proc, so local targets need a Linux controller; use transport: ssh for remote Linux hosts")
+
+func hostTransport(ctx context.Context, env *module.Env) (transport.Transport, error) {
+	tr, err := env.Transport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, local := tr.(transport.Local); local && controllerOS != "linux" {
+		return nil, fmt.Errorf("%w (this machine is %s)", ErrNotLinuxController, controllerOS)
+	}
+	return tr, nil
 }
 
 func gather(ctx context.Context, tr transport.Transport) (*snapshot, error) {

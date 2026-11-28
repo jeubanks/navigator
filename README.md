@@ -1,6 +1,6 @@
 # Navigator
 
-Navigator is a single Go binary for diagnosing and configuring Linux hosts,
+Navigator (`nav`) is a single Go binary for diagnosing and configuring Linux hosts,
 network switches and clusters, with a full CLI and (soon) a TUI over the same
 core library.
 
@@ -11,18 +11,20 @@ roadmap.
 ## Status
 
 Early scaffold. Working today: inventory with groups, labels and selectors;
-the module registry and engine; local exec; the Linux module (facts plus load
-and memory checks); table, JSON and YAML output. MikroTik and Kubernetes are
-registered stubs. SSH, the TUI, apply, drift and reports are next.
+the module registry and engine; local exec; SSH with agent or key file auth,
+known_hosts verification and connection reuse; the Linux module (facts plus
+load and memory checks) over local or SSH; table, JSON and YAML output.
+MikroTik and Kubernetes are registered stubs. The TUI, apply, drift and
+reports come later.
 
 ## Quick start
 
 ```sh
 make build
-./bin/navigator modules list
-./bin/navigator check                       # no inventory: checks localhost
-./bin/navigator collect -o json
-./bin/navigator inventory list -i examples/inventory.yaml -l site=dc1 --kind switch
+./bin/nav modules list
+./bin/nav check                       # no inventory: checks localhost
+./bin/nav collect -o json
+./bin/nav inventory list -i examples/inventory.yaml -l site=dc1 --kind switch
 ```
 
 Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default

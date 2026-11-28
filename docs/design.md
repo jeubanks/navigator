@@ -1,6 +1,6 @@
 # Navigator design
 
-Navigator is a single Go binary for diagnosing and configuring Linux hosts,
+Navigator is a single Go binary, `nav`, for diagnosing and configuring Linux hosts,
 network switches and clusters. It has a full CLI for scripting and CI, and a
 TUI for interactive browsing of systems, configurations and reports. Both are
 thin layers over one core library, so anything the TUI can do is also
@@ -17,6 +17,9 @@ First targets:
 Goals:
 
 - One static binary that can be dropped onto a jump host or node.
+- Runs as a controller on engineers' macOS and Windows laptops as well as
+  Linux servers (amd64 and arm64). Core code has no OS-specific behaviour
+  outside small `_unix.go` / `_windows.go` files.
 - Adding a new vendor, platform, check or config type means adding one package
   under `modules/` and one import line. No change to the core.
 - Every command supports `table`, `json` and `yaml` output.
@@ -33,7 +36,7 @@ Non-goals (for now):
 ## Repository layout
 
 ```
-cmd/navigator/        main package; wires modules and runs the CLI
+cmd/nav/              main package (binary `nav`); wires modules and runs the CLI
 internal/cli/         Cobra commands (thin: parse flags, call engine, render)
 internal/tui/         Bubble Tea TUI (planned)
 internal/version/     build metadata set via -ldflags
@@ -57,7 +60,7 @@ examples/             sample inventory files
 
 Modules are compiled in and register themselves with a registry from an
 `init()` function. `modules/all` blank-imports every built-in module, and
-`cmd/navigator` imports `modules/all`. This keeps the binary static, makes
+`cmd/nav` imports `modules/all`. This keeps the binary static, makes
 modules type-checked against the core, and avoids the platform and version
 coupling of Go's `plugin` package.
 
@@ -145,6 +148,51 @@ type Transport interface {
 The `fixture` transport replays recorded command output from `testdata/`, so
 every module can be tested without hardware.
 
+### SSH
+
+`transport.SSH` is a connection pool built on `golang.org/x/crypto/ssh`.
+The CLI creates one pool per run and passes `transport.NewDialer(pool)` to
+the engine.
+
+- **Reuse:** one connection per user, address and credentials reference.
+  Each `Run` is a new session on that connection, so the modules and
+  commands for a target share one handshake. Sessions per connection are
+  capped (`max_sessions`, default 8, below OpenSSH's default of 10).
+  Keepalives (default 30s) detect dead connections, and a `Run` on a dropped
+  connection redials once.
+- **Host keys:** verified against `known_hosts` (default
+  `~/.ssh/known_hosts`), never skipped. An unknown host fails with its
+  fingerprint and an `ssh-keyscan` hint; a changed key fails with a mismatch
+  error. The client only offers host key algorithms that `known_hosts` holds
+  for the host, so a server with several key types still verifies.
+- **Auth:** see Credentials. Passwords are not supported over SSH.
+- **Timeouts:** `connect_timeout` (default 10s) bounds TCP connect plus
+  handshake, and the engine's per-target context bounds everything. When a
+  context ends mid-command the session is sent `SIGKILL` and closed.
+- **Cross-platform:** the agent is `$SSH_AUTH_SOCK` on macOS and Linux, and
+  the Windows OpenSSH agent pipe `\\.\pipe\openssh-ssh-agent` on Windows
+  (or any pipe or socket named by `SSH_AUTH_SOCK`, which also covers Pageant
+  0.75+ and its OpenSSH-compatible pipe). Paths come from
+  `os.UserHomeDir`, and `~` is expanded in configured paths.
+
+Inventory settings live under `defaults.ssh`:
+
+```yaml
+defaults:
+  transport: ssh
+  ssh:
+    port: 22
+    known_hosts: [~/.ssh/known_hosts]
+    connect_timeout: 10s
+    keepalive: 30s
+    max_sessions: 8
+```
+
+`--known-hosts` and `--ssh-connect-timeout` override them for a run.
+
+Tests use `pkg/transport/sshtest`, an in-process SSH server that answers
+commands from a handler, so the SSH path is tested end to end without hosts.
+
 ## CLI
 
 Built with Cobra. Global flags: `--inventory/-i` (or `NAVIGATOR_INVENTORY`),
@@ -154,17 +202,17 @@ Targeting flags on every command that touches targets: `--target/-t name`
 (repeatable), `--group/-g`, `--selector/-l key=value,...`, `--module/-m`.
 
 ```
-navigator version
-navigator modules list
-navigator inventory list   [-l role=leaf]
-navigator collect          [-g lab] [-m linux]
-navigator check            [-l site=dc1]          # exit 2 on fail/error
-navigator discover         (planned)
-navigator plan / apply     (planned)
-navigator diff / baseline  (planned)
-navigator report           (planned: markdown, html)
-navigator tui              (planned)
-navigator completion       bash|zsh|fish|powershell
+nav version
+nav modules list
+nav inventory list   [-l role=leaf]
+nav collect          [-g lab] [-m linux]
+nav check            [-l site=dc1]          # exit 2 on fail/error
+nav discover         (planned)
+nav plan / apply     (planned)
+nav diff / baseline  (planned)
+nav report           (planned: markdown, html)
+nav tui              (planned)
+nav completion       bash|zsh|fish|powershell
 ```
 
 Exit codes: `0` success, `1` usage or runtime error, `2` one or more checks
@@ -200,11 +248,19 @@ See `examples/inventory.yaml`.
 Secrets never live in the inventory. `credentials` is a reference resolved at
 run time:
 
-- SSH agent (default for SSH).
-- `keyring:<name>` via the OS keyring (`github.com/zalando/go-keyring`).
-- `env:<VAR>` for CI.
+- Empty (the default for SSH): keys from the SSH agent, then the default
+  identity files (`~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`).
+- `agent`: SSH agent keys only.
+- `file:<path>`: one SSH private key file. Passphrase-protected keys are
+  rejected with a hint to load them into the agent instead, because Navigator
+  never prompts or stores passphrases.
+- `keyring:<name>` via the OS keyring (`github.com/zalando/go-keyring`), for
+  API transports (later).
+- `env:<VAR>` for CI, for API transports (later).
 - `vault:<path>` for HashiCorp Vault (later).
-- `file:<path>` for an SSH key path.
+
+The SSH transport accepts only the first three and reports any other
+reference as unsupported.
 
 Kubernetes uses whatever auth the kubeconfig context defines.
 
@@ -221,7 +277,7 @@ run, and are summarised at the end.
 Apply is always a two-step flow:
 
 1. **Plan:** the module reads current state and produces a `Plan` with a
-   human-readable diff. `navigator plan` stops here (dry run).
+   human-readable diff. `nav plan` stops here (dry run).
 2. **Apply:** take a backup (RouterOS `/export`, Kubernetes object YAML,
    Linux file copies), apply, verify, and roll back automatically if verify
    fails. RouterOS also supports safe mode, so a lost session reverts changes.
@@ -234,13 +290,13 @@ Every apply writes an audit entry (who, when, target, plan hash, result) to
 
 `pkg/output` renders any result as a table (`text/tabwriter`), JSON or YAML.
 Table output is for people; JSON and YAML are stable for scripts and CI.
-Reports (`navigator report`) render collected facts and check results to
+Reports (`nav report`) render collected facts and check results to
 Markdown and HTML through `text/template` and `html/template`.
 
 ## Baselines and drift
 
-`navigator baseline save` stores facts and config for selected targets as a
-named snapshot. `navigator diff --baseline <name>` collects again and shows
+`nav baseline save` stores facts and config for selected targets as a
+named snapshot. `nav diff --baseline <name>` collects again and shows
 what changed, with ignore rules for volatile keys (uptime, counters). The
 same diff engine powers plan output.
 
@@ -258,9 +314,12 @@ same diff engine powers plan output.
 
 - `make build | test | lint | fmt | tidy`.
 - `golangci-lint` v2 config in `.golangci.yml`.
-- GitHub Actions CI on pushes and pull requests to `develop` and `main`.
+- GitHub Actions CI on pushes and pull requests to `develop` and `main`:
+  tests on Ubuntu, macOS and Windows, cross-builds for every release
+  platform, and lint for each target OS.
 - Versioning through `-ldflags` into `internal/version`; semver tags.
-- goreleaser for Linux, macOS (amd64, arm64) archives and checksums.
+- goreleaser for Linux, macOS and Windows (amd64, arm64): tar.gz archives,
+  zip on Windows, and checksums.
 - Shell completion through Cobra's `completion` command.
 
 ## MVP roadmap
@@ -273,8 +332,8 @@ same diff engine powers plan output.
 | 4 | Local exec transport and fixture transport | scaffolded |
 | 5 | Linux diagnostic module (collect and check) | scaffolded, working over local |
 | 6 | CLI with table/JSON/YAML output | scaffolded |
-| 7 | SSH transport with agent and known_hosts | next |
-| 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | stub |
+| 7 | SSH transport with agent and known_hosts | done |
+| 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | next |
 | 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
 | 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks; see [network-discovery.md](network-discovery.md) | planned |
 | 11 | Basic TUI: inventory, check results and map tree views | planned |

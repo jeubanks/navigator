@@ -1,9 +1,13 @@
 # Example Navigator inventory. Secrets never go here: "credentials" is a
-# reference resolved at run time (ssh agent, keyring:, env:, vault:, file:).
+# reference resolved at run time. SSH uses the agent (or default key files)
+# when credentials is empty, "agent" for agent only, or "file:<key path>".
 defaults:
   transport: ssh
   user: admin
   timeout: 30s
+  ssh:
+    known_hosts: [~/.ssh/known_hosts]
+    connect_timeout: 10s
 
 targets:
   - name: localhost
@@ -19,6 +23,7 @@ targets:
     address: 10.0.10.11
     groups: [web, lab]
     labels: {site: dc1, role: web}
+    credentials: file:~/.ssh/navigator_ed25519
     vars:
       mem_warn_pct: 15
 

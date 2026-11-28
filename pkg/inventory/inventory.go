@@ -72,6 +72,23 @@ type Defaults struct {
 	User        string        `json:"user,omitempty" yaml:"user,omitempty"`
 	Credentials string        `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 	Timeout     time.Duration `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	SSH         SSHSettings   `json:"ssh,omitempty" yaml:"ssh,omitempty"`
+}
+
+// SSHSettings tune the SSH transport for the whole inventory. Credentials
+// are never set here: the SSH agent or a target's file:<key path> reference
+// supplies them.
+type SSHSettings struct {
+	// Port is used by SSH targets that set no port. Default 22.
+	Port int `json:"port,omitempty" yaml:"port,omitempty"`
+	// KnownHosts lists known_hosts files. Default: ~/.ssh/known_hosts.
+	KnownHosts []string `json:"known_hosts,omitempty" yaml:"known_hosts,omitempty"`
+	// ConnectTimeout bounds connect plus handshake. Default 10s.
+	ConnectTimeout time.Duration `json:"connect_timeout,omitempty" yaml:"connect_timeout,omitempty"`
+	// KeepAlive is the keepalive interval. Default 30s.
+	KeepAlive time.Duration `json:"keepalive,omitempty" yaml:"keepalive,omitempty"`
+	// MaxSessions caps concurrent commands per connection. Default 8.
+	MaxSessions int `json:"max_sessions,omitempty" yaml:"max_sessions,omitempty"`
 }
 
 // Inventory is the parsed inventory file.
@@ -99,6 +116,9 @@ func Parse(b []byte) (*Inventory, error) {
 		return nil, err
 	}
 	inv.applyDefaults()
+	if err := inv.validateTransports(); err != nil {
+		return nil, err
+	}
 	return &inv, nil
 }
 
@@ -119,6 +139,19 @@ func (inv *Inventory) validate() error {
 	return nil
 }
 
+// validateTransports checks settings that depend on defaults being applied.
+func (inv *Inventory) validateTransports() error {
+	for _, t := range inv.Targets {
+		if t.Port < 0 || t.Port > 65535 {
+			return fmt.Errorf("inventory: target %q has invalid port %d", t.Name, t.Port)
+		}
+		if t.Transport == "ssh" && t.Address == "" {
+			return fmt.Errorf("inventory: target %q uses ssh but has no address", t.Name)
+		}
+	}
+	return nil
+}
+
 func (inv *Inventory) applyDefaults() {
 	for i := range inv.Targets {
 		t := &inv.Targets[i]
@@ -131,6 +164,7 @@ func (inv *Inventory) applyDefaults() {
 		if t.Credentials == "" {
 			t.Credentials = inv.Defaults.Credentials
 		}
+
 	}
 }
 
