@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -15,6 +16,23 @@ type StarterOptions struct {
 	Timing string
 	// Date is when, for the header.
 	Date string
+	// By names what wrote the file, for the header (default "nav
+	// discover").
+	By string
+	// Access are the access profiles to write, in order. Without any,
+	// the access section is the commented-out example.
+	Access []NamedProfile
+	// SweepRanges writes Ranges as the network's ranges, swept on every
+	// nav discover, instead of commenting them out.
+	SweepRanges bool
+}
+
+// NamedProfile is an access profile with its name, for writing.
+type NamedProfile struct {
+	Name    string
+	Profile Profile
+	// Comment is written above the profile.
+	Comment string
 }
 
 // Starter returns a new inventory file with every option nav understands:
@@ -44,11 +62,18 @@ func Starter(o StarterOptions) []byte {
 		scope = "      " + strings.TrimPrefix(scope, "  ")
 	}
 	ranges := "      # ranges: [auto]               # swept on every nav discover"
-	if len(o.Ranges) > 0 {
+	switch {
+	case len(o.Ranges) > 0 && o.SweepRanges:
+		ranges = "      ranges: " + list(o.Ranges) + "   # swept on every nav discover"
+	case len(o.Ranges) > 0:
 		ranges = "      # ranges: " + list(o.Ranges) + "   # uncomment to sweep on every nav discover"
 	}
+	by := o.By
+	if by == "" {
+		by = "nav discover"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `# Navigator inventory, started by nav discover on %s.
+	fmt.Fprintf(&b, `# Navigator inventory, started by %s on %s.
 # Every option nav understands is listed; the ones not in use are commented
 # out with their default. Secrets are never written here, only references:
 #   file:<key path>   SSH private key
@@ -83,32 +108,8 @@ defaults:
 # discover: true nav discover may log in to new devices with the profile,
 # and --write leaves out what the profile supplies. SNMP targets take
 # logins only from profiles with transport: snmp.
-# access:
-#   linux:
-#     match: {platform: linux}       # kind, platform, groups (any), labels (all)
-#     user: admin
-#     credentials: agent
-#     become_credentials: password   # sudo: password, keyring:<name>, env:<VAR> or ssh
-#     # discover: false
-#     # port: 22
-#     # timeout: 30s
-#     # vars: {sudo: true}
-#   routeros:
-#     match: {platform: routeros}
-#     transport: ssh                 # set = applies only to targets with this transport
-#     user: admin
-#     credentials: file:~/.ssh/id_ed25519
-#     discover: true
-#   snmp:
-#     match: {platform: snmp}
-#     transport: snmp
-#     credentials: keyring:snmp-ro   # the v2c community, a reference
-#     vars: {snmp_version: 2c}
-#   breakglass:                      # no match: only for targets with access: [breakglass]
-#     user: root
-#     credentials: password
-
-# Targets nav discover proposed. Check each one, set its user and
+%s
+# Targets nav found. Check each one, set its user and
 # credentials, then run nav check. Every target option, with defaults:
 #
 #   - name: <unique name>
@@ -186,7 +187,16 @@ discovery:
   # ignore:                          # never contacted or proposed
   #   - 10.0.0.250
   #   - 10.0.99.0/28
-`, o.Date, net, pad(net), scope, ranges, timing)
+
+# nav diff and nav baseline leave out facts that change on their own
+# (uptime, counters, usage) unless --all. These patterns leave out more:
+# without a dot a pattern matches any segment of a fact key, with a dot
+# the whole key.
+# drift:
+#   ignore:
+#     - "routes"                     # every routes.* key
+#     - "system.kernel"              # one exact key
+`, by, o.Date, accessSection(o.Access), net, pad(net), scope, ranges, timing)
 	return []byte(b.String())
 }
 
@@ -195,4 +205,170 @@ func pad(net string) string {
 		return strings.Repeat(" ", n) + "# nav discover --network " + net
 	}
 	return " # nav discover --network " + net
+}
+
+// accessExample is the access section of a file with no profiles yet.
+const accessExample = `# access:
+#   linux:
+#     match: {platform: linux}       # kind, platform, groups (any), labels (all)
+#     user: admin
+#     credentials: agent
+#     become_credentials: password   # sudo: password, keyring:<name>, env:<VAR> or ssh
+#     # discover: false
+#     # port: 22
+#     # timeout: 30s
+#     # vars: {sudo: true}
+#   routeros:
+#     match: {platform: routeros}
+#     transport: ssh                 # set = applies only to targets with this transport
+#     user: admin
+#     credentials: file:~/.ssh/id_ed25519
+#     discover: true
+#   snmp:
+#     match: {platform: snmp}
+#     transport: snmp
+#     credentials: keyring:snmp-ro   # the v2c community, a reference
+#     vars: {snmp_version: 2c}
+#   breakglass:                      # no match: only for targets with access: [breakglass]
+#     user: root
+#     credentials: password
+`
+
+// accessSection writes the access profiles, or the commented-out example
+// when there are none.
+func accessSection(ps []NamedProfile) string {
+	if len(ps) == 0 {
+		return accessExample
+	}
+	var b strings.Builder
+	b.WriteString("access:\n")
+	for i, np := range ps {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		if np.Comment != "" {
+			for _, c := range strings.Split(np.Comment, "\n") {
+				b.WriteString("  # " + c + "\n")
+			}
+		}
+		b.WriteString(RenderProfile(np.Name, np.Profile, "  "))
+	}
+	b.WriteString(`
+  # Every profile option:
+  #   <name>:
+  #     match:                       # every condition set must hold; none = only by name
+  #       kind: [host]               # host, switch, cluster
+  #       platform: [linux]
+  #       groups: [lab]              # any of these
+  #       labels: {site: home}       # all of these
+  #     discover: false              # true: nav discover may log in to NEW devices with it
+  #     transport: ssh               # set = applies only to targets with this transport
+  #     port: 22
+  #     user: admin
+  #     credentials: keyring:<name>  # a reference, never the secret
+  #     become_credentials: password # sudo: password, keyring:<name>, env:<VAR> or ssh
+  #     timeout: 30s                 # whole run per target; --timeout wins
+  #     kubeconfig: ~/.kube/config
+  #     context: prod
+  #     vars: {}                     # module settings, merged under the target's vars
+  # breakglass:                      # no match: only for targets with access: [breakglass]
+  #   user: root
+  #   credentials: password
+`)
+	return b.String()
+}
+
+// RenderProfile writes one access profile as YAML at indent: the values
+// it sets, and every other profile option commented out with its
+// default, so the file keeps listing them.
+func RenderProfile(name string, p Profile, indent string) string {
+	var b strings.Builder
+	in := indent + "  "
+	line := func(set bool, k, v, example, note string) {
+		head := in + k + ": " + v
+		if !set {
+			head = in + "# " + k + ": " + example
+		}
+		if note != "" {
+			head = alignComment(head, "# "+note, 37)
+		}
+		b.WriteString(head + "\n")
+	}
+	b.WriteString(indent + scalar(name) + ":\n")
+	line(!p.Match.empty(), "match", MatchFlow(p.Match), "{platform: linux}", "kind, platform, groups (any), labels (all)")
+	line(p.Discover, "discover", "true", "false", "true: nav discover may log in to new devices with it")
+	line(p.Transport != "", "transport", p.Transport, "ssh", "set = applies only to targets with this transport")
+	line(p.Port != 0, "port", fmt.Sprint(p.Port), "22", "")
+	line(p.User != "", "user", scalar(p.User), "admin", "")
+	line(p.Credentials != "", "credentials", scalar(p.Credentials), "keyring:<name>", "a reference, never the secret")
+	line(p.BecomeCredentials != "", "become_credentials", scalar(p.BecomeCredentials), "password", "sudo: password, keyring:<name>, env:<VAR> or ssh")
+	line(p.Timeout != 0, "timeout", p.Timeout.String(), "30s", "")
+	if p.Kubeconfig != "" || p.Context != "" {
+		line(p.Kubeconfig != "", "kubeconfig", scalar(p.Kubeconfig), "~/.kube/config", "")
+		line(p.Context != "", "context", scalar(p.Context), "prod", "")
+	}
+	if len(p.Vars) == 0 {
+		b.WriteString(in + "# vars: {}\n")
+		return b.String()
+	}
+	b.WriteString(in + "vars:\n")
+	keys := make([]string, 0, len(p.Vars))
+	for k := range p.Vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b.WriteString(in + "  " + k + ": " + VarText(p.Vars[k]) + "\n")
+	}
+	return b.String()
+}
+
+// VarText writes a vars value as YAML.
+func VarText(v any) string {
+	switch x := v.(type) {
+	case string:
+		// Digits read back as a number, which every vars reader takes
+		// (snmp_version: 3).
+		if x != "" && strings.Trim(x, "0123456789") == "" && len(x) < 10 {
+			return x
+		}
+		return scalar(x)
+	case nil:
+		return "null"
+	}
+	return fmt.Sprint(v)
+}
+
+// MatchFlow writes a match as a YAML flow mapping.
+func MatchFlow(m Match) string {
+	var p []string
+	if len(m.Kind) > 0 {
+		p = append(p, "kind: "+flowOrOne(m.Kind))
+	}
+	if len(m.Platform) > 0 {
+		p = append(p, "platform: "+flowOrOne(m.Platform))
+	}
+	if len(m.Groups) > 0 {
+		p = append(p, "groups: "+FlowList(m.Groups))
+	}
+	if len(m.Labels) > 0 {
+		keys := make([]string, 0, len(m.Labels))
+		for k := range m.Labels {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		kv := make([]string, len(keys))
+		for i, k := range keys {
+			kv[i] = scalar(k) + ": " + scalar(m.Labels[k])
+		}
+		p = append(p, "labels: {"+strings.Join(kv, ", ")+"}")
+	}
+	return "{" + strings.Join(p, ", ") + "}"
+}
+
+func flowOrOne(ss []string) string {
+	if len(ss) == 1 {
+		return scalar(ss[0])
+	}
+	return FlowList(ss)
 }

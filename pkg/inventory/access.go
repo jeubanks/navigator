@@ -516,3 +516,9 @@ func (m Match) String() string {
 	}
 	return m.why()
 }
+
+// Equal reports whether two matches select the same targets.
+func (m Match) Equal(o Match) bool {
+	return slices.Equal(m.Kind, o.Kind) && slices.Equal(m.Platform, o.Platform) &&
+		slices.Equal(m.Groups, o.Groups) && maps.Equal(m.Labels, o.Labels)
+}

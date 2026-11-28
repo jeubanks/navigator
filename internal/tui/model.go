@@ -120,6 +120,9 @@ type Model struct {
 
 	prompt  *promptRequest
 	pwInput textinput.Model
+
+	// setup is set when the user asked for the setup wizard.
+	setup bool
 }
 
 // New returns the TUI model for cfg.
@@ -167,6 +170,9 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		return nil
+	}
+	if m, ok := final.(Model); ok && err == nil && m.setup {
+		return ErrSetup
 	}
 	return err
 }
@@ -320,6 +326,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "q":
+		return m.quit()
+	case "w":
+		m.setup = true
 		return m.quit()
 	case "?":
 		m.help = true

@@ -143,6 +143,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		newDiffCmd(o),
 		newRunsCmd(o),
 		newKnownHostsCmd(o),
+		newInitCmd(o),
 	)
 	return root
 }

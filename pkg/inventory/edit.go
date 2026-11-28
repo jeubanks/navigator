@@ -92,12 +92,14 @@ func AppendTargets(src []byte, targets []Target, comments [][]string) ([]byte, e
 	if n := len(out); n > 0 && !strings.HasSuffix(out[n-1], "\n") {
 		out[n-1] += "\n"
 	}
-	if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) != "" && header == "" {
+	if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) != "" && strings.TrimSpace(out[n-1]) != "targets:" && header == "" {
 		out = append(out, "\n")
 	}
 	out = append(out, b.String())
 	if insert < len(lines) {
-		out = append(out, "\n")
+		if strings.TrimSpace(lines[insert]) != "" {
+			out = append(out, "\n")
+		}
 		out = append(out, lines[insert:]...)
 	}
 	res := []byte(strings.Join(out, ""))
@@ -174,9 +176,20 @@ func scalar(s string) string {
 	var n yaml.Node
 	if err := yaml.Unmarshal([]byte(s), &n); err == nil && len(n.Content) == 1 {
 		c := n.Content[0]
-		if c.Kind == yaml.ScalarNode && c.Tag == "!!str" && c.Value == s && !strings.ContainsAny(s, ",[]{}#:\"'") {
+		if c.Kind == yaml.ScalarNode && c.Tag == "!!str" && c.Value == s && plainSafe(s) {
 			return s
 		}
 	}
 	return fmt.Sprintf("%q", s)
+}
+
+// plainSafe reports whether s can stay unquoted in block and flow
+// context alike: a colon or hash is fine inside a word (keyring:x,
+// file:~/.ssh/id), not where YAML would read a key or a comment.
+func plainSafe(s string) bool {
+	if strings.ContainsAny(s, ",[]{}\"'") || strings.Contains(s, ": ") || strings.Contains(s, " #") ||
+		strings.HasSuffix(s, ":") || strings.HasPrefix(s, "#") {
+		return false
+	}
+	return true
 }
