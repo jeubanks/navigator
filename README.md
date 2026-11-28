@@ -79,9 +79,10 @@ make build
 
 Consultants and teams that look after several customers keep each one in
 a project, with a site per location or network. A site has its own
-inventory, maps, runs and baselines, and a project reads `keyring:<name>`
-passwords from its own keyring service (`navigator/<project>`), so nothing
-crosses between customers:
+inventory, maps, runs, baselines and SSH `known_hosts`, and a project reads
+`keyring:<name>` passwords from its own keyring service
+(`navigator/<project>`), so nothing crosses between customers, even when
+they use the same private addresses:
 
 ```sh
 ./bin/nav project add acme --description "ACME Corp" --import ./navigator.yaml --site hq --use
@@ -90,6 +91,9 @@ crosses between customers:
 ./bin/nav project show                 # project, site, inventory, data dir, keyring service
 ./bin/nav --project globex --site dc1 check     # one command elsewhere
 ./bin/nav keyring set switch-admin     # stored for the current project only
+./bin/nav known-hosts import           # copy keys ~/.ssh/known_hosts already trusts for this site
+./bin/nav known-hosts add -g switches  # or fetch, show the fingerprint, and ask
+./bin/nav known-hosts list
 ./bin/nav project use --none           # back to ./navigator.yaml (the default project)
 ```
 

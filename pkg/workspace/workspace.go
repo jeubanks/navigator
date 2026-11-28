@@ -11,6 +11,7 @@
 //	projects/<project>/sites/<site>/site.yaml
 //	projects/<project>/sites/<site>/navigator.yaml
 //	projects/<project>/sites/<site>/{scans,runs,baselines}/
+//	projects/<project>/sites/<site>/known_hosts    the site's SSH host keys
 //
 // A project can keep its data elsewhere (project.yaml dir:), for example
 // on an encrypted volume per customer; project.yaml itself stays under
@@ -369,6 +370,16 @@ func (s *Scope) ScansDir() string { return filepath.Join(s.DataDir, "scans") }
 
 // RunsDir holds the scope's saved collect and check runs.
 func (s *Scope) RunsDir() string { return filepath.Join(s.DataDir, "runs") }
+
+// KnownHostsFile is the site's own SSH known_hosts file, so two sites
+// that reuse the same private addresses never vouch for each other's host
+// keys. Empty for the default project, which uses ~/.ssh/known_hosts.
+func (s *Scope) KnownHostsFile() string {
+	if s.Default() {
+		return ""
+	}
+	return filepath.Join(s.DataDir, "known_hosts")
+}
 
 // BaselinesDir holds the scope's baselines.
 func (s *Scope) BaselinesDir() string { return filepath.Join(s.DataDir, "baselines") }

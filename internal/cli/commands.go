@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -119,8 +122,9 @@ func (o *options) selectInventory(s *selectFlags) (*inventory.Inventory, []inven
 // with command-line flags taking precedence.
 func (o *options) sshPool(inv *inventory.Inventory) *transport.SSH {
 	d := inv.Defaults.SSH
+	files, site := o.knownHostsFiles(inv)
 	opts := transport.SSHOptions{
-		KnownHosts:     d.KnownHosts,
+		KnownHosts:     files,
 		Port:           d.Port,
 		ConnectTimeout: d.ConnectTimeout,
 		KeepAlive:      d.KeepAlive,
@@ -128,13 +132,50 @@ func (o *options) sshPool(inv *inventory.Inventory) *transport.SSH {
 		Prompt:         o.sshPrompt,
 		SudoPrompt:     o.sudoPrompt,
 	}
-	if len(o.knownHosts) > 0 {
-		opts.KnownHosts = o.knownHosts
+	if site != "" {
+		// A new site has no file yet: start an empty one, so the first
+		// connection reports an unknown host rather than a missing file.
+		if _, err := os.Stat(site); errors.Is(err, os.ErrNotExist) {
+			_ = transport.AppendKnownHostsLines(site, nil)
+		}
+		label := o.scope.Label()
+		opts.AddHostHint = func(host, port string) string {
+			hp := host
+			if port != "" && port != "22" {
+				hp = transport.HostPort(host, atoiOr(port, 22))
+			}
+			return fmt.Sprintf("trust it with: nav known-hosts add %s (site %s keeps its own known_hosts; nav known-hosts import copies keys from ~/.ssh/known_hosts)", hp, label)
+		}
 	}
 	if o.sshConnectTimeout > 0 {
 		opts.ConnectTimeout = o.sshConnectTimeout
 	}
 	return transport.NewSSH(opts)
+}
+
+// knownHostsFiles picks the known_hosts files for SSH: --known-hosts, then
+// defaults.ssh.known_hosts, then in a project the site's own file (site is
+// set then), else nil for ~/.ssh/known_hosts. A project site never reads
+// ~/.ssh/known_hosts unless the site inventory lists it, because customers
+// reuse the same private addresses.
+func (o *options) knownHostsFiles(inv *inventory.Inventory) (files []string, site string) {
+	switch {
+	case len(o.knownHosts) > 0:
+		return o.knownHosts, ""
+	case len(inv.Defaults.SSH.KnownHosts) > 0:
+		return inv.Defaults.SSH.KnownHosts, ""
+	}
+	if sc, err := o.currentScope(); err == nil && !sc.Default() {
+		return []string{sc.KnownHostsFile()}, sc.KnownHostsFile()
+	}
+	return nil, ""
+}
+
+func atoiOr(s string, def int) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	return def
 }
 
 func newInventoryCmd(o *options) *cobra.Command {

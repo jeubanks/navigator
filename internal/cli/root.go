@@ -120,7 +120,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 	pf.IntVar(&o.concurrency, "concurrency", 8, "maximum targets processed at once")
 	pf.DurationVar(&o.timeout, "timeout", 30*time.Second, "per-target timeout")
 	pf.BoolVarP(&o.verbose, "verbose", "v", false, "verbose logging to stderr")
-	pf.StringSliceVar(&o.knownHosts, "known-hosts", nil, "SSH known_hosts files (default ~/.ssh/known_hosts or defaults.ssh.known_hosts)")
+	pf.StringSliceVar(&o.knownHosts, "known-hosts", nil, "SSH known_hosts files (default defaults.ssh.known_hosts, the project site's own known_hosts, or ~/.ssh/known_hosts)")
 	pf.DurationVar(&o.sshConnectTimeout, "ssh-connect-timeout", 0, "SSH connect and handshake timeout (default 10s or defaults.ssh.connect_timeout)")
 	pf.StringVar(&o.projectFlag, "project", "", "project (customer or engagement) to work in (default $NAVIGATOR_PROJECT or nav project use)")
 	pf.StringVar(&o.siteFlag, "site", "", "site of the project (default $NAVIGATOR_SITE, the current site or the project's default site)")
@@ -142,6 +142,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		newBaselineCmd(o),
 		newDiffCmd(o),
 		newRunsCmd(o),
+		newKnownHostsCmd(o),
 	)
 	return root
 }

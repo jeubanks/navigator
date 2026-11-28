@@ -66,6 +66,9 @@ type SSHOptions struct {
 	// SudoPrompt asks for the sudo password of user@addr, for targets whose
 	// become_credentials are "password". Nil means there is no one to ask.
 	SudoPrompt func(user, addr string) (string, error)
+	// AddHostHint, when set, says how to trust an unknown host's key, in
+	// place of the ssh-keyscan line for ~/.ssh/known_hosts.
+	AddHostHint func(host, port string) string
 	// Keyring looks up the password stored under name, for targets whose
 	// credentials are "keyring:<name>". Default: the OS keyring (macOS
 	// Keychain, Secret Service on Linux, Windows Credential Manager).
@@ -586,8 +589,12 @@ func (s *SSH) hostKeyCallback(addr string) (ssh.HostKeyCallback, []string, error
 			return fmt.Errorf("%w: host key for %s is revoked", ErrHostKey, hostname)
 		case errors.As(err, &ke) && len(ke.Want) == 0:
 			host, port, _ := net.SplitHostPort(hostname)
-			return fmt.Errorf("%w: %s is not in known_hosts (%s key %s); verify it, then add it with: ssh-keyscan -p %s %s >> ~/.ssh/known_hosts",
-				ErrHostKey, hostname, key.Type(), ssh.FingerprintSHA256(key), port, host)
+			hint := fmt.Sprintf("add it with: ssh-keyscan -p %s %s >> ~/.ssh/known_hosts", port, host)
+			if s.opts.AddHostHint != nil {
+				hint = s.opts.AddHostHint(host, port)
+			}
+			return fmt.Errorf("%w: %s is not in known_hosts (%s key %s); verify it, then %s",
+				ErrHostKey, hostname, key.Type(), ssh.FingerprintSHA256(key), hint)
 		case errors.As(err, &ke):
 			return fmt.Errorf("%w: HOST KEY MISMATCH for %s: got %s key %s, known_hosts has %s:%d; the host was reinstalled or someone is intercepting the connection",
 				ErrHostKey, hostname, key.Type(), ssh.FingerprintSHA256(key), ke.Want[0].Filename, ke.Want[0].Line)

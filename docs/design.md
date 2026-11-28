@@ -165,10 +165,11 @@ the engine.
   capped (`max_sessions`, default 8, below OpenSSH's default of 10).
   Keepalives (default 30s) detect dead connections, and a `Run` on a dropped
   connection redials once.
-- **Host keys:** verified against `known_hosts` (default
-  `~/.ssh/known_hosts`), never skipped. An unknown host fails with its
-  fingerprint and an `ssh-keyscan` hint; a changed key fails with a mismatch
-  error. The client only offers host key algorithms that `known_hosts` holds
+- **Host keys:** verified against `known_hosts`, never skipped:
+  `--known-hosts`, then `defaults.ssh.known_hosts`, then in a project the
+  site's own `known_hosts`, else `~/.ssh/known_hosts`. An unknown host fails
+  with its fingerprint and a hint (`nav known-hosts add` in a project,
+  `ssh-keyscan` otherwise); a changed key fails with a mismatch error. The client only offers host key algorithms that `known_hosts` holds
   for the host, so a server with several key types still verifies.
 - **Auth:** see Credentials. Passwords go through both the `password` and
   `keyboard-interactive` methods (PAM setups often allow only the latter);
@@ -225,6 +226,7 @@ nav baseline         save | list | show | delete
 nav diff             <from> [<to>]          # exit 2 on drift
 nav map diff         [<from> [<to>]]
 nav runs list
+nav known-hosts      list | add | import | remove
 nav report           (planned: markdown, html)
 nav tui              inventory, facts, checks and saved map views
 nav completion       bash|zsh|fish|powershell
@@ -576,10 +578,15 @@ Separation:
   `shared_keyring: true` in `project.yaml` (`--shared-keyring`) opts out.
 - Files are written `0600` in `0700` directories.
 
-Not yet separated: SSH `known_hosts`. Two customers can reuse the same
-private addresses, so a per-site known_hosts file (set today with
-`defaults.ssh.known_hosts` in the site inventory) should become the
-default.
+- SSH host keys: each site has its own `known_hosts`, and a project site
+  never reads `~/.ssh/known_hosts` (unless its inventory sets
+  `defaults.ssh.known_hosts`), because customers reuse the same private
+  addresses and one customer's 10.0.0.1 must never vouch for another's.
+  `nav known-hosts list` shows what is trusted; `add` fetches a key without
+  logging in, shows the fingerprint and asks (`--yes` skips the question),
+  skips a key already trusted and refuses one that changed; `import` copies
+  the keys `~/.ssh/known_hosts` already holds for the site's SSH targets
+  (hashed lines too); `remove` forgets a host.
 
 ## Baselines and drift
 
@@ -655,5 +662,5 @@ on drift. The same comparison will power plan output.
 | 11 | Basic TUI: inventory, check results and map tree views | done: `nav tui` with Inventory, Facts, Checks and Map views over a CLI-implemented backend, in-TUI password prompts, teatest tests |
 | 12 | Network sweep (`nav scan`, `nav discover --range`), OS neighbour tables, identify and OUI, MNDP listener | done: `nav scan`, `nav discover --range` (auto with no inventory) and a starter `navigator.yaml` from `--write`; TCP connect, optional unprivileged ICMP, ARP tables on Linux/macOS/Windows, SSH/HTTP/TLS/rDNS identify, SNMP sysDescr with discovery credentials, MNDP, classification. Not yet: OUI vendors, network identity from the gateway MAC, adaptive timeouts |
 | 13 | Plan/apply with backup, rollback and audit log | planned |
-| 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view. Not yet: reports, per-site known_hosts |
+| 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view, per-site SSH known_hosts (`nav known-hosts`). Not yet: reports |
 | 15 | goreleaser, completions, docs | planned |

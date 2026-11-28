@@ -17,7 +17,10 @@ defaults:
   # credentials: agent               # never applied to snmp targets
   # become_credentials: password     # sudo: password, keyring:<name> or ssh
   ssh:
-    known_hosts: [~/.ssh/known_hosts]
+    # Default: ~/.ssh/known_hosts with no project; in a project, the site's
+    # own known_hosts (nav known-hosts add/import), so customers that reuse
+    # the same addresses never share host keys. Setting this overrides both.
+    # known_hosts: [~/.ssh/known_hosts]
     connect_timeout: 10s
     # port: 22
     # keepalive: 30s
