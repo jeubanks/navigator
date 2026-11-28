@@ -267,6 +267,22 @@ run time:
 - `env:<VAR>` for CI, for API transports (later).
 - `vault:<path>` for HashiCorp Vault (later).
 
+`become_credentials` (per target or in `defaults`) says where the sudo
+password comes from when a module needs root, with the same sources:
+`password` (prompt, or `-K/--ask-become-pass` for every selected SSH
+target), `keyring:<name>`, or `ssh` to reuse the login password (only when
+that itself came from a prompt or the keyring). Empty means passwordless
+sudo, run as `sudo -n` so it fails instead of hanging. With a password,
+nav validates it once per connection with `sudo -S -v` while other
+commands wait, so a wrong password costs one failed attempt rather than one
+per command (PAM faillock on RHEL locks accounts after a few). Each command
+then runs as `sudo -S -p '<private prompt>' -- sh -c 'exec </dev/null; <cmd>'`
+with the password on stdin: the password reaches only sudo, never a command
+line, the command's stdin, a result or an error, and the prompt is stripped
+from stderr. A rejected password, `requiretty`, or missing sudo rights fail
+just the root-only sections with a clear reason; a timeout during
+validation is retried on the next command.
+
 Passwords are held in memory for the pool's lifetime so a redial does not
 prompt again; a rejected password is dropped. The SSH transport reports
 `env:` and `vault:` as unsupported.
@@ -302,8 +318,8 @@ collection on a LAN host.
 | `network.manager` | NetworkManager, systemd-networkd or ifupdown |
 
 Firewall rules and other users' socket owners need root. With
-`vars.sudo: true` those commands run as `sudo -n <cmd>`, which fails rather
-than prompting when sudo wants a password. Checks: `linux.load`,
+`vars.sudo: true` or any `become_credentials`, those commands run through
+sudo (see Credentials). Checks: `linux.load`,
 `linux.memory`, `linux.filesystems` (space or inodes over `fs_warn_pct`
 85 / `fs_fail_pct` 95, or `/`, `/var`, `/home`, `/tmp` read-only) and
 `linux.services` (warn on failed units).

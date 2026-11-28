@@ -126,6 +126,7 @@ func (o *options) sshPool(inv *inventory.Inventory) *transport.SSH {
 		KeepAlive:      d.KeepAlive,
 		MaxSessions:    d.MaxSessions,
 		Prompt:         o.sshPrompt,
+		SudoPrompt:     o.sudoPrompt,
 	}
 	if len(o.knownHosts) > 0 {
 		opts.KnownHosts = o.knownHosts
@@ -170,7 +171,7 @@ func newInventoryCmd(o *options) *cobra.Command {
 func newRunCmd(o *options, op, short string) *cobra.Command {
 	sf := &selectFlags{}
 	var modules []string
-	var ask bool
+	var ask, askBecome bool
 	cmd := &cobra.Command{
 		Use:   op,
 		Short: short,
@@ -191,6 +192,9 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 			}
 			if ask {
 				askPass(targets)
+			}
+			if askBecome {
+				askBecomePass(targets)
 			}
 			pool := o.sshPool(inv)
 			defer func() { _ = pool.Close() }()
@@ -228,6 +232,7 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 	sf.register(cmd)
 	cmd.Flags().StringSliceVarP(&modules, "module", "m", nil, "only run these modules (repeatable)")
 	cmd.Flags().BoolVarP(&ask, "ask-pass", "k", false, "prompt for SSH passwords and use password auth for every selected SSH target")
+	cmd.Flags().BoolVarP(&askBecome, "ask-become-pass", "K", false, "prompt for sudo passwords for every selected SSH target, and let modules use sudo")
 	return cmd
 }
 

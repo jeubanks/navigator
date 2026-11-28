@@ -45,6 +45,11 @@ type Target struct {
 	// "env:ROUTEROS_PASSWORD"), never a secret.
 	Credentials string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 
+	// BecomeCredentials says where the sudo password comes from when a
+	// module needs root: "password" (prompt), "keyring:<name>", or "ssh"
+	// (the login password). Empty means passwordless sudo (sudo -n).
+	BecomeCredentials string `json:"become_credentials,omitempty" yaml:"become_credentials,omitempty"`
+
 	// Kubeconfig and Context select a Kubernetes cluster.
 	Kubeconfig string `json:"kubeconfig,omitempty" yaml:"kubeconfig,omitempty"`
 	Context    string `json:"context,omitempty" yaml:"context,omitempty"`
@@ -68,11 +73,13 @@ func (t Target) InGroup(g string) bool {
 
 // Defaults apply to every target that does not set its own value.
 type Defaults struct {
-	Transport   string        `json:"transport,omitempty" yaml:"transport,omitempty"`
-	User        string        `json:"user,omitempty" yaml:"user,omitempty"`
-	Credentials string        `json:"credentials,omitempty" yaml:"credentials,omitempty"`
-	Timeout     time.Duration `json:"timeout,omitempty" yaml:"timeout,omitempty"`
-	SSH         SSHSettings   `json:"ssh,omitempty" yaml:"ssh,omitempty"`
+	Transport   string `json:"transport,omitempty" yaml:"transport,omitempty"`
+	User        string `json:"user,omitempty" yaml:"user,omitempty"`
+	Credentials string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
+	// BecomeCredentials is the default sudo password reference.
+	BecomeCredentials string        `json:"become_credentials,omitempty" yaml:"become_credentials,omitempty"`
+	Timeout           time.Duration `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	SSH               SSHSettings   `json:"ssh,omitempty" yaml:"ssh,omitempty"`
 }
 
 // SSHSettings tune the SSH transport for the whole inventory. Credentials
@@ -163,6 +170,9 @@ func (inv *Inventory) applyDefaults() {
 		}
 		if t.Credentials == "" {
 			t.Credentials = inv.Defaults.Credentials
+		}
+		if t.BecomeCredentials == "" {
+			t.BecomeCredentials = inv.Defaults.BecomeCredentials
 		}
 
 	}

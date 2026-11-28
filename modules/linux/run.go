@@ -39,6 +39,9 @@ func (o output) failure(cmd string) error {
 	return nil
 }
 
+// sudoPrefix marks a command to run as root.
+const sudoPrefix = "sudo -n "
+
 // runner runs read-only commands once each and remembers the results, so
 // sections that share a command do not run it twice.
 type runner struct {
@@ -68,7 +71,19 @@ func (r *runner) get(cmd string) output {
 	}
 	r.mu.Unlock()
 	c.once.Do(func() {
-		res, err := r.tr.Run(r.ctx, cmd)
+		var res transport.Result
+		var err error
+		// "sudo -n <cmd>" goes through the transport's sudo support when it
+		// has one, which can supply a sudo password.
+		if inner, ok := strings.CutPrefix(cmd, sudoPrefix); ok {
+			if p, ok := r.tr.(transport.Privileged); ok {
+				res, err = p.RunPrivileged(r.ctx, inner)
+			} else {
+				res, err = r.tr.Run(r.ctx, cmd)
+			}
+		} else {
+			res, err = r.tr.Run(r.ctx, cmd)
+		}
 		c.out = output{stdout: res.Stdout, stderr: res.Stderr, code: res.ExitCode, err: err}
 	})
 	return c.out

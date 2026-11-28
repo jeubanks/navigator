@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,6 +30,18 @@ import (
 // Handler answers one exec request. ctx is cancelled when the client closes
 // the session or the connection drops. The return value is the exit status.
 type Handler func(ctx context.Context, cmd string, stdout, stderr io.Writer) int
+
+type stdinKey struct{}
+
+// Stdin returns the session's standard input inside a Handler. It reaches
+// EOF when the client closes its side; read it only for commands that
+// expect input, such as sudo -S.
+func Stdin(ctx context.Context) io.Reader {
+	if r, ok := ctx.Value(stdinKey{}).(io.Reader); ok {
+		return r
+	}
+	return strings.NewReader("")
+}
 
 // Commands returns a Handler that replies with fixed stdout per command and
 // exits 127 for anything else, like a shell would.
@@ -281,7 +294,7 @@ func (s *Server) handleConn(c net.Conn, cfg *ssh.ServerConfig) {
 
 func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer func() { _ = ch.Close() }()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), stdinKey{}, io.Reader(ch)))
 	defer cancel()
 	started := false
 	done := make(chan struct{})

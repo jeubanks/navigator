@@ -38,6 +38,8 @@ targets:
     platform: linux
     address: 10.0.10.12
     credentials: keyring:lab-1
+    # sudo wants a password here: reuse the login password from the keyring.
+    become_credentials: ssh
     groups: [lab]
 
   - name: sw-core-1

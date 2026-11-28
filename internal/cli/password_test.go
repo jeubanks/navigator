@@ -183,3 +183,20 @@ func TestFlattenFacts(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestAskBecomePass(t *testing.T) {
+	inv, srv := passwordInventory(t, "")
+	prompts := stubPassword(t, "s3cret", "root-pw")
+	out, err := run(t, "collect", "-i", inv, "-o", "json", "-m", "linux", "-k", "-K")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// Login first, then sudo; one each for the shared user and host.
+	want := []string{"ops@" + srv.Addr() + "'s password: ", "[sudo] password for ops@" + srv.Addr() + ": "}
+	if !reflect.DeepEqual(*prompts, want) {
+		t.Errorf("prompts = %q, want %q", *prompts, want)
+	}
+	if strings.Contains(out, "root-pw") || strings.Contains(out, "s3cret") {
+		t.Error("a password appears in the output")
+	}
+}

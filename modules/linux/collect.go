@@ -29,7 +29,7 @@ func (e *extended) fail(section string, err error) {
 func gatherExtended(r *runner, sudo bool) *extended {
 	wrap := func(cmd string) string {
 		if sudo && sudoCommands[cmd] {
-			return "sudo -n " + cmd
+			return sudoPrefix + cmd
 		}
 		return cmd
 	}
@@ -225,7 +225,7 @@ func gatherFirewall(r *runner, e *extended, units map[string]bool, wrap func(str
 	}
 	msg := err.Error()
 	if !strings.HasPrefix(wrap(cmd), "sudo ") {
-		msg += " (reading firewall rules usually needs root: set vars.sudo: true for a user with passwordless sudo)"
+		msg += " (reading firewall rules usually needs root: set vars.sudo: true, plus become_credentials if sudo wants a password)"
 	}
 	e.unavailable["network.firewall.rules"] = msg
 	return fw
