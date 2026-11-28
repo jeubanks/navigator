@@ -35,7 +35,12 @@ table, JSON/YAML, Graphviz DOT, Mermaid or CSV, and can save snapshots.
 links for loops spanning tree does not block, native VLAN, tagged VLAN,
 speed, duplex and MTU mismatches, one-sided neighbours and incomplete LAGs.
 `nav discover` maps the inventory, follows neighbours within a scope, saves
-the map and proposes new RouterOS and Linux targets (`--write` adds them).
+the map and proposes new RouterOS, Linux and SNMP targets (`--write` adds
+them). With `--range` (or no inventory at all) it first sweeps address
+ranges without credentials, as `nav scan` does: TCP connects, the ARP
+table, SSH/HTTP/TLS greetings, MikroTik MNDP and, with a configured
+community, SNMP sysDescr. With no `navigator.yaml`, `nav discover --write`
+starts one.
 `nav tui` browses the inventory, collects facts and runs checks on one target
 or the whole list, and draws the latest saved map with its topology checks;
 it only reads, and its bottom line shows the matching `nav` command.
@@ -56,6 +61,8 @@ make build
 ./bin/nav map --save                  # keep a snapshot; later: nav map --from latest
 ./bin/nav discover                    # map, follow neighbours, save, propose targets
 ./bin/nav discover --write            # ...and add the proposals to navigator.yaml
+./bin/nav scan auto                   # sweep this machine's subnets, no credentials
+./bin/nav discover --range auto --write   # no inventory yet: sweep, then start navigator.yaml
 ./bin/nav map check                   # loops, VLAN/MTU/speed/duplex mismatches
 ./bin/nav tui                         # terminal UI: inventory, facts, checks, map
 ```
@@ -70,7 +77,10 @@ Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
 `--root <device>`, `--hosts`, `--ascii`, `--network <name>`, `--save`,
 `--rescan` and `--from <file|latest>`; once a network has a saved snapshot,
 `nav map` with no targets named draws it without contacting anything.
-`nav discover` adds `--scope <cidr>`, `--depth N`, `--write` and `--yes`;
+`nav discover` adds `--scope <cidr>`, `--depth N`, `--write`, `--yes` and
+the sweep flags `--range <cidr|a-b|auto>`, `--timing cautious|balanced|aggressive`,
+`--ports`, `--icmp`, `--snmp <ref>`, `--no-mndp` and `--no-identify`, which
+`nav scan <range|auto>...` takes too;
 `nav check` adds `--network` and `--no-topology`; `nav tui` takes the
 selection flags, `-m`, `-k`, `-K`, `--network` and `--ascii`. Snapshots live in `$XDG_STATE_HOME/navigator` or
 `~/.local/state/navigator` (`%LocalAppData%\navigator` on Windows;

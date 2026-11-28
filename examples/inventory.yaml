@@ -126,16 +126,20 @@ targets:
     context: prod
     labels: {site: dc1, env: prod}
 
-# nav discover: maps the selected targets, follows their LLDP/CDP/MNDP
-# neighbours within a scope, saves the map and proposes new RouterOS and
-# Linux targets (--write adds them under targets above). Flags: -t/-g/-l
-# seeds, --network <name>, --scope <cidr>, --depth N, --root, --write,
-# --yes. Every setting here is optional.
+# nav discover: sweeps ranges (--range or ranges below, no credentials),
+# maps the selected targets, follows their LLDP/CDP/MNDP neighbours within
+# a scope, saves the map and proposes new RouterOS, Linux and SNMP targets
+# (--write adds them under targets above). Flags: -t/-g/-l seeds, --range,
+# --network <name>, --scope <cidr>, --depth N, --root, --timing, --ports,
+# --icmp, --snmp, --no-mndp, --no-identify, --write, --yes. nav scan
+# <range|auto> runs the sweep alone. Every setting here is optional.
 discovery:
   networks:
     dc1:                              # nav discover --network dc1
-      scope: [10.0.0.0/16]            # hard boundary; default: the mapped devices' subnets
+      scope: [10.0.0.0/16]            # hard boundary; default: the swept ranges and mapped devices' subnets
       depth: 2                        # neighbour hops (default 3)
+      ranges: [10.0.10.0/24, 10.0.20.1-50]   # swept first; auto = this machine's subnets
+      timing: cautious                # cautious, balanced (default) or aggressive
   # Tried in order on a neighbour that is not in the inventory. Without an
   # entry for its platform nav never logs in to it; it is only proposed.
   # A bare string is a credential reference; user and transport default to
@@ -143,6 +147,9 @@ discovery:
   credentials:
     routeros: [keyring:mikrotik-ro, {user: nav-ro, credentials: "file:~/.ssh/navigator_ed25519"}]
     linux: [agent]
+    # SNMP v2c communities: the sweep's sysDescr probe, then mapping
+    # switches and routers that answered (never sent without this list or --snmp).
+    snmp: [keyring:snmp-ro]
   ignore:                             # never contacted or proposed
     - 10.0.0.250
     - 10.0.99.0/28

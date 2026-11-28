@@ -118,6 +118,11 @@ type BuildOptions struct {
 	Root      string
 	StartedAt time.Time
 	Warnings  []string
+	// Hosts are what an unauthenticated sweep found; Gateway is the
+	// sweeping machine's default gateway, the root when no default route
+	// of a managed device names one.
+	Hosts   []SweptHost
+	Gateway string
 }
 
 // Build turns observations from many targets into a snapshot: it merges
@@ -178,6 +183,7 @@ func Build(obs []*Observations, opt BuildOptions) *Snapshot {
 	}
 	links = foldLAGs(links, b)
 	links = dedupe(links)
+	links = b.addSwept(opt.Hosts, links, s.FinishedAt)
 
 	for _, d := range b.devs {
 		slices.Sort(d.MACs)
@@ -197,7 +203,7 @@ func Build(obs []*Observations, opt BuildOptions) *Snapshot {
 	if s.Devices == nil {
 		s.Devices = []Device{}
 	}
-	s.Root = pickRoot(s, merged, b, opt.Root)
+	s.Root = pickRoot(s, merged, b, opt.Root, opt.Gateway)
 	return s
 }
 
@@ -542,7 +548,7 @@ func strongerConf(a, b Confidence) bool { return confRank[a] > confRank[b] }
 
 // pickRoot chooses the tree root: the asked-for device, else the device
 // most default routes point at, else the managed device with most links.
-func pickRoot(s *Snapshot, obs []*Observations, b *builder, want string) string {
+func pickRoot(s *Snapshot, obs []*Observations, b *builder, want, gateway string) string {
 	if want != "" {
 		if d, ok := s.Find(want); ok {
 			return d.ID
@@ -560,6 +566,11 @@ func pickRoot(s *Snapshot, obs []*Observations, b *builder, want string) string 
 					votes[id]++
 				}
 			}
+		}
+	}
+	if len(votes) == 0 && gateway != "" {
+		if id := b.byAddr[gateway]; id != "" {
+			votes[id]++
 		}
 	}
 	best, bestN := "", 0

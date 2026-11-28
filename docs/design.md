@@ -507,7 +507,7 @@ same diff engine powers plan output.
 | 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
 | 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks, `nav discover`; see [network-discovery.md](network-discovery.md) | done: merge, snapshots, Linux `Mapper`, `nav map`, `nav map links`, `nav map check` and the `topology.*` checks in `nav check`, `nav discover` with crawl, scope, discovery credentials and `--write` |
 | 11 | Basic TUI: inventory, check results and map tree views | done: `nav tui` with Inventory, Facts, Checks and Map views over a CLI-implemented backend, in-TUI password prompts, teatest tests |
-| 12 | Network sweep (`nav scan`, `nav discover --range`), OS neighbour tables, identify and OUI, MNDP listener | planned (crawl with scope and `nav discover --write` moved into step 10) |
+| 12 | Network sweep (`nav scan`, `nav discover --range`), OS neighbour tables, identify and OUI, MNDP listener | done: `nav scan`, `nav discover --range` (auto with no inventory) and a starter `navigator.yaml` from `--write`; TCP connect, optional unprivileged ICMP, ARP tables on Linux/macOS/Windows, SSH/HTTP/TLS/rDNS identify, SNMP sysDescr with discovery credentials, MNDP, classification. Not yet: OUI vendors, network identity from the gateway MAC, adaptive timeouts |
 | 13 | Plan/apply with backup, rollback and audit log | planned |
 | 14 | Baselines, drift and reports (adds `nav map diff`) | planned |
 | 15 | goreleaser, completions, docs | planned |

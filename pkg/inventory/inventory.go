@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -128,6 +130,12 @@ type Network struct {
 	Scope []string `json:"scope,omitempty" yaml:"scope,omitempty"`
 	// Depth is how many neighbour hops crawl follows (default 3).
 	Depth int `json:"depth,omitempty" yaml:"depth,omitempty"`
+	// Ranges are swept for hosts before the crawl: CIDRs, dash ranges
+	// (10.0.10.1-50), addresses, or "auto" for the local subnets.
+	Ranges []string `json:"ranges,omitempty" yaml:"ranges,omitempty"`
+	// Timing is the sweep profile: cautious, balanced (default) or
+	// aggressive.
+	Timing string `json:"timing,omitempty" yaml:"timing,omitempty"`
 }
 
 // Login is one way to log in to a discovered device: a credential
@@ -185,6 +193,16 @@ func (inv *Inventory) validate() error {
 			if _, err := ParseAddrOrPrefix(sc); err != nil {
 				return fmt.Errorf("inventory: discovery.networks.%s.scope: %w", name, err)
 			}
+		}
+		for _, r := range n.Ranges {
+			if !validRange(r) {
+				return fmt.Errorf("inventory: discovery.networks.%s.ranges: %q is not a CIDR, address, dash range or auto", name, r)
+			}
+		}
+		switch n.Timing {
+		case "", "cautious", "balanced", "aggressive":
+		default:
+			return fmt.Errorf("inventory: discovery.networks.%s.timing: %q (want cautious, balanced or aggressive)", name, n.Timing)
 		}
 	}
 	for p, ls := range inv.Discovery.Credentials {
@@ -264,6 +282,28 @@ func (inv *Inventory) Groups() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// validRange reports whether r looks like a sweep range. nav discover
+// checks it fully when it sweeps.
+func validRange(r string) bool {
+	r = strings.TrimSpace(r)
+	if kw, _, _ := strings.Cut(r, ":"); strings.EqualFold(kw, "auto") {
+		return true
+	}
+	if lo, hi, ok := strings.Cut(r, "-"); ok {
+		if _, err := netip.ParseAddr(strings.TrimSpace(lo)); err != nil {
+			return false
+		}
+		hi = strings.TrimSpace(hi)
+		if _, err := strconv.Atoi(hi); err == nil {
+			return true
+		}
+		_, err := netip.ParseAddr(hi)
+		return err == nil
+	}
+	_, err := ParseAddrOrPrefix(r)
+	return err == nil
 }
 
 // ParseAddrOrPrefix reads a CIDR or a single address (as a /32 or /128).

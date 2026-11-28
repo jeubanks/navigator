@@ -1,9 +1,10 @@
-// Package discovery finds devices next to the ones nav maps: it reads the
-// neighbour tables in topology observations, decides which neighbours to
-// map next within a scope, and turns the rest into inventory proposals.
-// It sends no packets itself; nav discover maps the targets it names
-// through the usual modules. The unauthenticated sweep (nav scan) comes
-// later; see docs/network-discovery.md.
+// Package discovery finds devices: Sweep probes address ranges without
+// credentials (TCP connects, the OS ARP table, greetings, MNDP, SNMP with
+// a configured community) and classifies what answers; the crawl reads
+// the neighbour tables in topology observations, decides which neighbours
+// and swept hosts to map next within a scope, and turns the rest into
+// inventory proposals. Mapping itself goes through the usual modules; see
+// docs/network-discovery.md.
 package discovery
 
 import (
@@ -97,8 +98,15 @@ type Candidate struct {
 	// Vendor and Model are what the neighbour said about itself.
 	Vendor  string   `json:"vendor,omitempty" yaml:"vendor,omitempty"`
 	Model   string   `json:"model,omitempty" yaml:"model,omitempty"`
-	SeenBy  []string `json:"seen_by" yaml:"seen_by"` // "<source> <port>"
+	SeenBy  []string `json:"seen_by" yaml:"seen_by"` // "<source> <port>", or "sweep"
 	Methods []string `json:"methods,omitempty" yaml:"methods,omitempty"`
+	// Port is the SSH port a sweep found, when it is not 22.
+	Port int `json:"port,omitempty" yaml:"port,omitempty"`
+	// SNMP is the credential reference whose community a sweep's SNMP
+	// probe got an answer with.
+	SNMP string `json:"snmp,omitempty" yaml:"snmp,omitempty"`
+	// Guess says why a sweep gave it its platform.
+	Guess string `json:"guess,omitempty" yaml:"guess,omitempty"`
 }
 
 // Neighbors gathers the discovery neighbours in obs that are not
@@ -294,13 +302,71 @@ func (p *Planner) Plan(cands []Candidate) Plan {
 			continue
 		}
 		t := p.target(c, addr)
-		logins := p.Inventory.Discovery.Credentials[c.Platform]
+		logins := p.logins(c)
 		if len(logins) == 0 || p.Mapped[t.Name] {
 			out.Proposals = append(out.Proposals, Proposal{Target: t, Candidate: c, Reason: "no discovery.credentials for " + c.Platform})
 			continue
 		}
 		cc := c
 		out.Next = append(out.Next, Next{Target: t, Logins: logins, Candidate: &cc})
+	}
+	return out
+}
+
+// Candidates turns swept hosts into crawl candidates, leaving out this
+// machine and hosts the observations already describe (by name, MAC or
+// address).
+func Candidates(hosts []Host, obs []*topology.Observations) []Candidate {
+	k := newKnown(obs)
+	var out []Candidate
+	for _, h := range hosts {
+		if h.Self || h.Address == "" && h.MAC == "" {
+			continue
+		}
+		mac := topology.NormalizeMAC(h.MAC)
+		if k.names[normName(h.Name)] && h.Name != "" || mac != "" && k.macs[mac] || h.Address != "" && k.addrs[h.Address] {
+			continue
+		}
+		c := Candidate{
+			Name: first(h.Name, h.Address), MAC: mac, Platform: h.Platform, Kind: h.Kind,
+			Vendor: h.Vendor, Model: h.Model, SeenBy: []string{"sweep"}, Methods: h.Methods, Guess: h.Guess,
+		}
+		if c.Name == "" {
+			c.Name = mac
+		}
+		if h.Address != "" {
+			c.Addresses = []string{h.Address}
+		}
+		if h.SSHPort != 0 && h.SSHPort != 22 && (h.Platform == "linux" || h.Platform == "routeros") {
+			c.Port = h.SSHPort
+		}
+		if h.SNMP != nil {
+			c.SNMP = h.SNMP.Credential
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// logins are the discovery credentials to try on c, in order: the ones
+// for its platform, then for a switch or router the SNMP community a
+// sweep already got an answer with.
+func (p *Planner) logins(c Candidate) []inventory.Login {
+	snmpLogin := inventory.Login{Credentials: c.SNMP, Transport: "snmp"}
+	if c.Platform == "snmp" {
+		if c.SNMP != "" {
+			return []inventory.Login{snmpLogin}
+		}
+		var out []inventory.Login
+		for _, l := range p.Inventory.Discovery.Credentials["snmp"] {
+			l.Transport = "snmp"
+			out = append(out, l)
+		}
+		return out
+	}
+	out := slices.Clone(p.Inventory.Discovery.Credentials[c.Platform])
+	if c.SNMP != "" && c.Kind == inventory.KindSwitch {
+		out = append(out, snmpLogin)
 	}
 	return out
 }
@@ -322,7 +388,7 @@ func (p *Planner) match(c Candidate) (inventory.Target, bool) {
 // target is the inventory entry nav would propose for c.
 func (p *Planner) target(c Candidate, addr string) inventory.Target {
 	t := inventory.Target{
-		Name: p.uniqueName(c.Name), Kind: c.Kind, Platform: c.Platform, Address: addr,
+		Name: p.uniqueName(c.Name), Kind: c.Kind, Platform: c.Platform, Address: addr, Port: c.Port,
 		Groups: []string{"discovered"},
 		Labels: map[string]string{"discovered.at": p.Date},
 	}
@@ -385,4 +451,70 @@ func normName(s string) string {
 		s = s[:i]
 	}
 	return s
+}
+
+// MergeCandidates adds the candidates of b to a, folding each into an
+// entry of a that is the same device (same MAC, a shared address, or the
+// same name).
+func MergeCandidates(a, b []Candidate) []Candidate {
+	out := slices.Clone(a)
+	for _, c := range b {
+		i := slices.IndexFunc(out, func(x Candidate) bool {
+			return c.MAC != "" && x.MAC == c.MAC ||
+				slices.ContainsFunc(c.Addresses, func(ad string) bool { return slices.Contains(x.Addresses, ad) }) ||
+				c.Name != "" && normName(x.Name) == normName(c.Name)
+		})
+		if i < 0 {
+			out = append(out, c)
+			continue
+		}
+		x := &out[i]
+		if _, err := netip.ParseAddr(x.Name); err == nil && c.Name != "" {
+			x.Name = c.Name
+		}
+		x.MAC = first(x.MAC, c.MAC)
+		if x.Platform == "" {
+			x.Platform, x.Kind = c.Platform, c.Kind
+		}
+		x.Vendor = first(x.Vendor, c.Vendor)
+		x.Model = first(x.Model, c.Model)
+		x.SNMP = first(x.SNMP, c.SNMP)
+		x.Guess = first(x.Guess, c.Guess)
+		if x.Port == 0 {
+			x.Port = c.Port
+		}
+		for _, ad := range c.Addresses {
+			if !slices.Contains(x.Addresses, ad) {
+				x.Addresses = append(x.Addresses, ad)
+			}
+		}
+		for _, s := range c.SeenBy {
+			if !slices.Contains(x.SeenBy, s) {
+				x.SeenBy = append(x.SeenBy, s)
+			}
+		}
+		for _, m := range c.Methods {
+			if !slices.Contains(x.Methods, m) {
+				x.Methods = append(x.Methods, m)
+			}
+		}
+	}
+	return out
+}
+
+// SweptHosts converts sweep results for the map. Hosts on the subnet of
+// gateway (within via) hang off it when no switch places them.
+func SweptHosts(hosts []Host, gateway string, via Scope) []topology.SweptHost {
+	out := make([]topology.SweptHost, 0, len(hosts))
+	for _, h := range hosts {
+		s := topology.SweptHost{
+			Address: h.Address, MAC: h.MAC, Name: h.Name, Role: h.Role, Vendor: h.Vendor, Platform: h.Platform,
+			Model: h.Model, OS: h.OS, Version: h.Version, Methods: h.Methods, Detail: h.Guess,
+		}
+		if gateway != "" && h.Address != gateway && via.Contains(h.Address) {
+			s.Via = gateway
+		}
+		out = append(out, s)
+	}
+	return out
 }
