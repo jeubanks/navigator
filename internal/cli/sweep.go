@@ -251,8 +251,8 @@ func newScanCmd(o *options) *cobra.Command {
 		Use:   "scan <range|auto>...",
 		Short: "Sweep address ranges for hosts, without credentials, and guess what each one is",
 		Long: `Scan finds the hosts in the ranges given (a CIDR such as 10.0.10.0/24, a
-dash range such as 10.0.10.1-50, an address, or auto for this machine's
-own subnets) and prints what each one answered. It needs no inventory and
+dash range such as 10.0.10.1-50, an address, auto for this machine's
+own subnets, or auto:<interface> for one interface's) and prints what each one answered. It needs no inventory and
 no privileges, and logs in to nothing:
 
   - TCP connects to a short list of ports (a refused connection counts as

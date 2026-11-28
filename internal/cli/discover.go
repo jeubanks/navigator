@@ -104,8 +104,9 @@ inventory targets or a discovery credential opens them, else proposed.
 The swept ranges join the scope. SNMP is only sent with a community from
 --snmp or discovery.credentials.snmp.
 
-With no inventory file, nav discover sweeps --range auto unless --range is
-given, and --write starts a new navigator.yaml that lists every option
+With no inventory file and no --range, nav discover sweeps this machine's
+subnet when it has only one; on several networks it lists them and asks
+for --range (a CIDR, or auto:<interface>). --write starts a new navigator.yaml that lists every option
 (the unused ones commented out) with the proposals as its targets.`,
 		Example: `  nav discover
   nav discover -t switch1 --scope 10.0.10.0/24 --depth 2
@@ -122,7 +123,7 @@ given, and --write starts a new navigator.yaml that lists every option
 	f := cmd.Flags()
 	f.StringVar(&df.network, "network", "default", "network name: files the snapshot and picks discovery.networks.<name>")
 	f.StringSliceVar(&df.scope, "scope", nil, "CIDRs crawl may contact (repeatable; default: discovery.networks.<name>.scope, else the swept ranges and the mapped devices' subnets)")
-	f.StringSliceVar(&df.ranges, "range", nil, "sweep these first: CIDR, dash range, address or auto (repeatable; default: discovery.networks.<name>.ranges, or auto with no inventory)")
+	f.StringSliceVar(&df.ranges, "range", nil, "sweep these first: CIDR, dash range, address, auto or auto:<interface> (repeatable; default: discovery.networks.<name>.ranges, or auto with no inventory and one local subnet)")
 	f.IntVar(&df.depth, "depth", 3, "neighbour hops to follow from the selected targets (0 maps them only)")
 	f.StringVar(&df.root, "root", "", "device the map's tree starts from (default: the default gateway)")
 	f.BoolVar(&df.write, "write", false, "add the proposed targets to the inventory file")
@@ -156,8 +157,23 @@ func (o *options) runDiscover(cmd *cobra.Command, df *discoverFlags) error {
 		return fmt.Errorf("no inventory file (./%s or -i): -t, -g, -l and --kind select nothing; use --range", DefaultInventory)
 	}
 	if !exists && len(rangeSpecs) == 0 {
-		rangeSpecs = []string{"auto"}
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no inventory (./%s): sweeping this machine's own subnets (--range auto); pass --range to choose\n", DefaultInventory)
+		// With one local subnet there is only one place to look. With
+		// several, which network to sweep is the user's call.
+		nets, _ := sweepLocalNets()
+		nets = discovery.UniqueNets(nets)
+		switch len(nets) {
+		case 0:
+			return fmt.Errorf("no inventory (./%s or -i) and no local IPv4 subnet to sweep; pass --range <cidr>", DefaultInventory)
+		case 1:
+			rangeSpecs = []string{"auto"}
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "no inventory (./%s): sweeping this machine's subnet %s on %s (--range auto); pass --range to choose\n", DefaultInventory, nets[0].Prefix, nets[0].Interface)
+		default:
+			var ls []string
+			for _, n := range nets {
+				ls = append(ls, fmt.Sprintf("  --range %s   (or --range auto:%s)", n.Prefix, n.Interface))
+			}
+			return fmt.Errorf("no inventory (./%s or -i), and this machine is on %d networks; pick what to sweep:\n%s\n  --range auto sweeps all of them", DefaultInventory, len(nets), strings.Join(ls, "\n"))
+		}
 	}
 	if len(seeds) == 0 && len(rangeSpecs) == 0 {
 		return errors.New("no targets selected")

@@ -288,7 +288,7 @@ func (inv *Inventory) Groups() []string {
 // checks it fully when it sweeps.
 func validRange(r string) bool {
 	r = strings.TrimSpace(r)
-	if strings.EqualFold(r, "auto") {
+	if kw, _, _ := strings.Cut(r, ":"); strings.EqualFold(kw, "auto") {
 		return true
 	}
 	if lo, hi, ok := strings.Cut(r, "-"); ok {

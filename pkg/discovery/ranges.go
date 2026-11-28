@@ -26,8 +26,9 @@ type Range struct {
 }
 
 // ParseRanges expands sweep ranges: a CIDR (10.0.10.0/24), a dash range
-// (10.0.10.1-50 or 10.0.10.1-10.0.10.50), a single address, or "auto" for
-// the subnet of each local interface (local supplies them). Only IPv4 is
+// (10.0.10.1-50 or 10.0.10.1-10.0.10.50), a single address, "auto" for
+// the subnet of each local interface (local supplies them), or
+// "auto:<interface>" for one interface's subnets. Only IPv4 is
 // swept. A CIDR's network and broadcast addresses are left out.
 func ParseRanges(specs []string, local func() ([]LocalNet, error)) ([]Range, error) {
 	var out []Range
@@ -39,7 +40,7 @@ func ParseRanges(specs []string, local func() ([]LocalNet, error)) ([]Range, err
 				continue
 			}
 			var rs []Range
-			if strings.EqualFold(s, "auto") {
+			if kw, iface, _ := strings.Cut(s, ":"); strings.EqualFold(kw, "auto") {
 				if local == nil {
 					return nil, errors.New("auto: no local interfaces")
 				}
@@ -47,7 +48,14 @@ func ParseRanges(specs []string, local func() ([]LocalNet, error)) ([]Range, err
 				if err != nil {
 					return nil, fmt.Errorf("auto: %w", err)
 				}
+				if iface != "" {
+					nets = slices.DeleteFunc(slices.Clone(nets), func(n LocalNet) bool { return n.Interface != iface })
+				}
+				nets = UniqueNets(nets)
 				if len(nets) == 0 {
+					if iface != "" {
+						return nil, fmt.Errorf("%s: no IPv4 subnet on interface %s", s, iface)
+					}
 					return nil, errors.New("auto: no IPv4 interface with a subnet to sweep")
 				}
 				for _, n := range nets {
@@ -55,7 +63,7 @@ func ParseRanges(specs []string, local func() ([]LocalNet, error)) ([]Range, err
 					if err != nil {
 						return nil, err
 					}
-					r.Spec, r.From = "auto", n.Interface
+					r.Spec, r.From = s, n.Interface
 					rs = append(rs, r)
 				}
 			} else {
@@ -144,6 +152,18 @@ func prefixRange(spec string, p netip.Prefix) (Range, error) {
 		r.Addrs = r.Addrs[1 : len(r.Addrs)-1] // network and broadcast
 	}
 	return r, nil
+}
+
+// UniqueNets keeps the first interface of each subnet (two interfaces,
+// for example wired and Wi-Fi, can sit on the same one).
+func UniqueNets(nets []LocalNet) []LocalNet {
+	var out []LocalNet
+	for _, n := range nets {
+		if !slices.ContainsFunc(out, func(x LocalNet) bool { return x.Prefix == n.Prefix }) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // rangePrefixes returns the fewest prefixes that cover a..b exactly.

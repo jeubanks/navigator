@@ -135,3 +135,24 @@ func TestParseHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRangesAutoInterfaces(t *testing.T) {
+	local := func() ([]LocalNet, error) {
+		return []LocalNet{
+			{Interface: "en0", Prefix: netip.MustParsePrefix("10.0.10.0/30")},
+			{Interface: "en1", Prefix: netip.MustParsePrefix("10.0.10.0/30")}, // Wi-Fi on the same LAN
+			{Interface: "en7", Prefix: netip.MustParsePrefix("192.168.88.0/30")},
+		}, nil
+	}
+	rs, err := ParseRanges([]string{"auto"}, local)
+	if err != nil || len(rs) != 2 || rs[0].From != "en0" || rs[1].From != "en7" || len(Addrs(rs, nil)) != 4 {
+		t.Errorf("auto = %+v, %v", rs, err)
+	}
+	rs, err = ParseRanges([]string{"auto:en7"}, local)
+	if err != nil || len(rs) != 1 || rs[0].Spec != "auto:en7" || Prefixes(rs).String() != "192.168.88.0/30" {
+		t.Errorf("auto:en7 = %+v, %v", rs, err)
+	}
+	if _, err := ParseRanges([]string{"auto:utun3"}, local); err == nil || !strings.Contains(err.Error(), "no IPv4 subnet on interface utun3") {
+		t.Errorf("auto:utun3: %v", err)
+	}
+}

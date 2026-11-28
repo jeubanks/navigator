@@ -191,3 +191,33 @@ discovery:
 		t.Errorf("big scan without --yes: %v", err)
 	}
 }
+
+// TestDiscoverNoInventoryTwoNetworks refuses to guess which network to
+// sweep when this machine is on more than one, and sweeps the only one
+// otherwise.
+func TestDiscoverNoInventoryTwoNetworks(t *testing.T) {
+	t.Setenv("NAVIGATOR_STATE_DIR", t.TempDir())
+	t.Setenv("NAVIGATOR_INVENTORY", "")
+	t.Chdir(t.TempDir())
+	fakeSweepEnv(t, []discovery.LocalNet{
+		{Interface: "en0", Prefix: netip.MustParsePrefix("10.0.10.0/24")},
+		{Interface: "en1", Prefix: netip.MustParsePrefix("10.0.10.0/24")},
+		{Interface: "en7", Prefix: netip.MustParsePrefix("192.168.88.0/24")},
+	})
+	_, err := run(t, "discover", "--no-mndp")
+	if err == nil || !strings.Contains(err.Error(), "on 2 networks") || !strings.Contains(err.Error(), "--range 192.168.88.0/24   (or --range auto:en7)") {
+		t.Fatalf("two networks: %v", err)
+	}
+
+	key := sshtest.NewKey(t)
+	srv := sweptLinux(t, key)
+	fakeSweepEnv(t, []discovery.LocalNet{{Interface: "lo0", Prefix: netip.MustParsePrefix("127.0.0.0/31")}})
+	out, err := run(t, "discover", "--no-mndp", "--ports", fmt.Sprint(srv.Port), "--timing", "aggressive", "-o", "json")
+	if err != nil {
+		t.Fatalf("one network: %v\n%s", err, out)
+	}
+	var rep discoverReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || rep.Sweep == nil || rep.Sweep.Addresses != 2 || len(rep.Proposals) != 1 {
+		t.Errorf("one network: %v %+v %+v", err, rep.Sweep, rep.Proposals)
+	}
+}

@@ -352,8 +352,9 @@ guesses what it is (`-o json` gives everything it answered). `nav discover
 before the crawl. Neither needs an inventory, privileges or credentials.
 
 - **Ranges:** a CIDR (network and broadcast left out), a dash range
-  (`10.0.10.1-50` or `10.0.10.1-10.0.10.50`), an address, or `auto`: the
-  IPv4 subnet of every interface that is up, leaving out loopback,
+  (`10.0.10.1-50` or `10.0.10.1-10.0.10.50`), an address, `auto:<interface>`
+  for one interface's subnets, or `auto`: the IPv4 subnet of every
+  interface that is up (each subnet once), leaving out loopback,
   link-local, point-to-point (VPN) links and /31-/32. IPv4 only; nothing
   wider than a /16. More than 4096 addresses ask first (`--yes` skips).
   `discovery.ignore` is never probed, and with `--scope` (or the
@@ -409,8 +410,12 @@ local subnet, and the gateway is the root when no managed device's default
 route names one.
 
 **No inventory.** With no `navigator.yaml` (and no `-i` or
-`NAVIGATOR_INVENTORY`), `nav discover` sweeps `--range auto` unless
-`--range` is given, says so on stderr, and does not map localhost.
+`NAVIGATOR_INVENTORY`) and no `--range`, `nav discover` sweeps this
+machine's subnet when it is on only one (two interfaces on the same subnet,
+wired and Wi-Fi, count once), says so on stderr, and does not map
+localhost. On more than one network it does not guess: it lists each
+subnet with the `--range <cidr>` or `--range auto:<interface>` that picks
+it, and stops. `--range auto` sweeps them all.
 `--write` then starts a new file from a template that lists every option
 nav understands with the unused ones commented out: defaults, a reference
 block of every target field and module var, the proposals as targets, and
@@ -913,7 +918,9 @@ riskier, more platform-specific sweep code after the TUI.
 2. Is a scan of the controller's own subnet (`nav scan auto`) acceptable as
    a default, or should a range always be explicit? Built as: `nav scan`
    always takes a range (`auto` must be typed); `nav discover` defaults to
-   `auto` only when there is no inventory file, since it has nothing else
-   to start from, and says so. Easy to make explicit if John prefers.
+   `auto` only when there is no inventory file and the machine is on a
+   single subnet. John (2026-11-28): a range is necessary when the nav host
+   is on two networks, so then nav lists the subnets and asks for
+   `--range` (or `auto:<interface>`).
 3. Do any sites need IPv6-only discovery in the first release? The model
    supports IPv6 addresses, but the sweep is IPv4 first.
