@@ -1,0 +1,2 @@
+/sys/class/net/ens18/speed:-1
+/sys/class/net/ens18/duplex:unknown

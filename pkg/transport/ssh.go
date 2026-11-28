@@ -59,6 +59,14 @@ type SSHOptions struct {
 	// MaxSessions caps concurrent sessions per connection. OpenSSH's
 	// default MaxSessions is 10. Default 8.
 	MaxSessions int
+	// Prompt asks the user for the password of user@addr, for targets whose
+	// credentials are "password". Nil means there is no one to ask, and
+	// those targets fail. The CLI reads the terminal with echo off.
+	Prompt func(user, addr string) (string, error)
+	// Keyring looks up the password stored under name, for targets whose
+	// credentials are "keyring:<name>". Default: the OS keyring (macOS
+	// Keychain, Secret Service on Linux, Windows Credential Manager).
+	Keyring func(name string) (string, error)
 }
 
 func (o SSHOptions) withDefaults() SSHOptions {
@@ -93,6 +101,9 @@ func (o SSHOptions) withDefaults() SSHOptions {
 	if o.MaxSessions <= 0 {
 		o.MaxSessions = DefaultSSHMaxSessions
 	}
+	if o.Keyring == nil {
+		o.Keyring = KeyringGet
+	}
 	return o
 }
 
@@ -105,11 +116,38 @@ type SSH struct {
 	mu     sync.Mutex
 	conns  map[string]*sshConn
 	closed bool
+
+	// secretMu serialises password prompts and keyring lookups, and guards
+	// secrets: passwords held in memory for this pool's lifetime so that a
+	// redial does not prompt again.
+	secretMu sync.Mutex
+	secrets  map[string]string
 }
 
 // NewSSH returns an SSH connection pool.
 func NewSSH(opts SSHOptions) *SSH {
-	return &SSH{opts: opts.withDefaults(), conns: map[string]*sshConn{}}
+	return &SSH{opts: opts.withDefaults(), conns: map[string]*sshConn{}, secrets: map[string]string{}}
+}
+
+// PreparePasswords resolves the passwords of every SSH target in targets
+// whose credentials are "password" or "keyring:<name>", prompting once per
+// user and address, in order. Call it before a concurrent run so prompts are
+// not interleaved and do not count against connect or run timeouts. Targets
+// it skips are resolved on first dial instead.
+func (s *SSH) PreparePasswords(targets []inventory.Target) error {
+	for _, t := range targets {
+		if t.Transport != "ssh" || !isPasswordRef(t.Credentials) {
+			continue
+		}
+		spec, err := s.spec(t)
+		if err != nil {
+			return err
+		}
+		if _, err := s.secret(spec); err != nil {
+			return fmt.Errorf("%s: %w", t.Name, err)
+		}
+	}
+	return nil
 }
 
 // DialSSH opens a standalone SSH transport with default options. Its Close
@@ -276,7 +314,7 @@ func (s *SSH) connect(ctx context.Context, p sshSpec) (*ssh.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	auth, cleanup, err := s.auth(p.creds)
+	auth, cleanup, err := s.auth(p)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +347,11 @@ func (s *SSH) connect(ctx context.Context, p sshSpec) (*ssh.Client, error) {
 		if !stopped && ctx.Err() != nil {
 			return nil, fmt.Errorf("ssh: handshake with %s: %w", p.addr, ctx.Err())
 		}
+		if isPasswordRef(p.creds) && strings.Contains(err.Error(), "unable to authenticate") {
+			// Forget a rejected password so a later dial asks again.
+			s.forgetSecret(p)
+			return nil, fmt.Errorf("ssh: %s@%s: %w: password rejected, or the server does not allow password or keyboard-interactive auth (%w)", p.user, p.addr, ErrAuth, err)
+		}
 		return nil, fmt.Errorf("ssh: handshake with %s: %w", p.addr, err)
 	}
 	if !stopped {
@@ -319,10 +362,12 @@ func (s *SSH) connect(ctx context.Context, p sshSpec) (*ssh.Client, error) {
 	return ssh.NewClient(cc, chans, reqs), nil
 }
 
-// auth resolves a credentials reference into auth methods. Only the SSH
-// agent and key files are supported; secrets never come from inventory.
-func (s *SSH) auth(ref string) ([]ssh.AuthMethod, func(), error) {
+// auth resolves a credentials reference into auth methods. Keys come from
+// the SSH agent or key files; passwords come from a prompt or the OS
+// keyring. Secrets never come from inventory.
+func (s *SSH) auth(p sshSpec) ([]ssh.AuthMethod, func(), error) {
 	noop := func() {}
+	ref := p.creds
 	scheme, arg, _ := strings.Cut(ref, ":")
 	switch {
 	case ref == "":
@@ -357,9 +402,89 @@ func (s *SSH) auth(ref string) ([]ssh.AuthMethod, func(), error) {
 			return nil, noop, fmt.Errorf("ssh: credentials %q: %w", ref, err)
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(sg)}, noop, nil
+	case isPasswordRef(ref):
+		pw, err := s.secret(p)
+		if err != nil {
+			return nil, noop, err
+		}
+		return passwordMethods(pw), noop, nil
 	default:
-		return nil, noop, fmt.Errorf("ssh: credentials %q: %w (use the agent or file:<key path>)", ref, ErrUnsupported)
+		return nil, noop, fmt.Errorf("ssh: credentials %q: %w (use the agent, file:<key path>, password or keyring:<name>)", ref, ErrUnsupported)
 	}
+}
+
+// ErrAuth is wrapped when a server rejects a password, or a password cannot
+// be obtained.
+var ErrAuth = errors.New("ssh authentication failed")
+
+// isPasswordRef reports whether ref names password credentials.
+func isPasswordRef(ref string) bool {
+	scheme, arg, _ := strings.Cut(ref, ":")
+	return ref == "password" || (scheme == "keyring" && arg != "")
+}
+
+// secret returns the password for p, prompting or reading the keyring on
+// first use and caching it in memory for the pool's lifetime.
+func (s *SSH) secret(p sshSpec) (string, error) {
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	if pw, ok := s.secrets[p.key()]; ok {
+		return pw, nil
+	}
+	var pw string
+	if name, ok := strings.CutPrefix(p.creds, "keyring:"); ok {
+		v, err := s.opts.Keyring(name)
+		if err != nil {
+			return "", fmt.Errorf("ssh: credentials %q: %w", p.creds, err)
+		}
+		pw = v
+	} else {
+		if s.opts.Prompt == nil {
+			return "", fmt.Errorf("ssh: credentials \"password\" for %s@%s: %w: no terminal to prompt on; store it with nav keyring set <name> and use keyring:<name>", p.user, p.addr, ErrAuth)
+		}
+		v, err := s.opts.Prompt(p.user, p.addr)
+		if err != nil {
+			return "", fmt.Errorf("ssh: password for %s@%s: %w", p.user, p.addr, err)
+		}
+		pw = v
+	}
+	if pw == "" {
+		return "", fmt.Errorf("ssh: credentials %q for %s@%s: %w: empty password", p.creds, p.user, p.addr, ErrAuth)
+	}
+	s.secrets[p.key()] = pw
+	return pw, nil
+}
+
+func (s *SSH) forgetSecret(p sshSpec) {
+	s.secretMu.Lock()
+	delete(s.secrets, p.key())
+	s.secretMu.Unlock()
+}
+
+// passwordMethods offers pw through the password method and through
+// keyboard-interactive, which PAM-backed servers often use instead. Only
+// echo-off questions are answered, so the password is never sent in reply
+// to a visible prompt such as a username or a one-time code request.
+func passwordMethods(pw string) []ssh.AuthMethod {
+	answered := false
+	ki := func(_, _ string, questions []string, echos []bool) ([]string, error) {
+		answers := make([]string, len(questions))
+		for i := range questions {
+			if echos[i] {
+				return nil, fmt.Errorf("server asked %q, which nav cannot answer", questions[i])
+			}
+			if answered {
+				// A second password round means the first was wrong.
+				return nil, errors.New("password rejected")
+			}
+			answers[i] = pw
+		}
+		if len(questions) > 0 {
+			answered = true
+		}
+		return answers, nil
+	}
+	return []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(ki)}
 }
 
 func (s *SSH) agent() (agent.ExtendedAgent, func()) {

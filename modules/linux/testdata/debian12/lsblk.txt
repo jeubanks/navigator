@@ -1,0 +1,12 @@
+{
+   "blockdevices": [
+      {"name":"nvme0n1", "kname":"nvme0n1", "pkname":null, "type":"disk", "size":512110190592, "rota":false, "ro":false, "model":"Samsung SSD 970 EVO Plus 500GB", "serial":"S4EVNX0N000000A", "tran":"nvme", "fstype":null, "mountpoint":null,
+         "children": [
+            {"name":"nvme0n1p1", "kname":"nvme0n1p1", "pkname":"nvme0n1", "type":"part", "size":536870912, "rota":false, "ro":false, "model":null, "serial":null, "tran":"nvme", "fstype":"vfat", "mountpoint":"/boot/efi"},
+            {"name":"nvme0n1p2", "kname":"nvme0n1p2", "pkname":"nvme0n1", "type":"part", "size":510548606976, "rota":false, "ro":false, "model":null, "serial":null, "tran":"nvme", "fstype":"ext4", "mountpoint":"/"},
+            {"name":"nvme0n1p3", "kname":"nvme0n1p3", "pkname":"nvme0n1", "type":"part", "size":1024458752, "rota":false, "ro":false, "model":null, "serial":null, "tran":"nvme", "fstype":"swap", "mountpoint":"[SWAP]"}
+         ]
+      },
+      {"name":"sda", "kname":"sda", "pkname":null, "type":"disk", "size":4000787030016, "rota":true, "ro":false, "model":"WDC WD40EFRX-68N", "serial":"WD-WCC7K0000000", "tran":"sata", "fstype":"ext4", "mountpoint":"/srv"}
+   ]
+}

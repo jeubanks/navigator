@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
@@ -93,12 +94,36 @@ type Server struct {
 	conns   map[net.Conn]bool
 	accepts atomic.Int64
 	execs   atomic.Int64
-	wg      sync.WaitGroup
+
+	passwordAttempts atomic.Int64
+	wg               sync.WaitGroup
+}
+
+// Options configure which client credentials a Server accepts.
+type Options struct {
+	// AuthorizedKeys are accepted for any user.
+	AuthorizedKeys []ssh.PublicKey
+	// Passwords maps user names to the password the server accepts for
+	// them, through the "password" method.
+	Passwords map[string]string
+	// KeyboardInteractive also accepts Passwords through the
+	// keyboard-interactive method, with one echo-off "Password: " question.
+	KeyboardInteractive bool
+	// NoPasswordMethod disables the "password" method, so only
+	// keyboard-interactive (if enabled) can use Passwords.
+	NoPasswordMethod bool
 }
 
 // NewServer starts a server that accepts the given client public keys and
 // answers commands with h. It stops when the test ends.
 func NewServer(t testing.TB, h Handler, authorized ...ssh.PublicKey) *Server {
+	t.Helper()
+	return NewServerWithOptions(t, h, Options{AuthorizedKeys: authorized})
+}
+
+// NewServerWithOptions starts a server that accepts the credentials in o and
+// answers commands with h. It stops when the test ends.
+func NewServerWithOptions(t testing.TB, h Handler, o Options) *Server {
 	t.Helper()
 	hk := NewKey(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -115,8 +140,12 @@ func NewServer(t testing.TB, h Handler, authorized ...ssh.PublicKey) *Server {
 		ln:         ln,
 		conns:      map[net.Conn]bool{},
 	}
-	for _, k := range authorized {
+	for _, k := range o.AuthorizedKeys {
 		s.authorized[string(k.Marshal())] = true
+	}
+	checkPassword := func(user, pw string) bool {
+		want, ok := o.Passwords[user]
+		return ok && subtle.ConstantTimeCompare([]byte(want), []byte(pw)) == 1
 	}
 	cfg := &ssh.ServerConfig{
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -126,12 +155,38 @@ func NewServer(t testing.TB, h Handler, authorized ...ssh.PublicKey) *Server {
 			return nil, errors.New("unauthorized key")
 		},
 	}
+	if len(o.Passwords) > 0 && !o.NoPasswordMethod {
+		cfg.PasswordCallback = func(c ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+			s.passwordAttempts.Add(1)
+			if checkPassword(c.User(), string(pw)) {
+				return nil, nil
+			}
+			return nil, errors.New("wrong password")
+		}
+	}
+	if len(o.Passwords) > 0 && o.KeyboardInteractive {
+		cfg.KeyboardInteractiveCallback = func(c ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			s.passwordAttempts.Add(1)
+			ans, err := ask(c.User(), "", []string{"Password: "}, []bool{false})
+			if err != nil {
+				return nil, err
+			}
+			if len(ans) == 1 && checkPassword(c.User(), ans[0]) {
+				return nil, nil
+			}
+			return nil, errors.New("wrong password")
+		}
+	}
 	cfg.AddHostKey(hk.Signer)
 	s.wg.Add(1)
 	go s.serve(cfg)
 	t.Cleanup(s.Close)
 	return s
 }
+
+// PasswordAttempts is the number of password and keyboard-interactive
+// attempts made so far.
+func (s *Server) PasswordAttempts() int { return int(s.passwordAttempts.Load()) }
 
 // Addr returns host:port.
 func (s *Server) Addr() string { return net.JoinHostPort(s.Host, strconv.Itoa(s.Port)) }

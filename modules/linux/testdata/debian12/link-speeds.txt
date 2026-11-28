@@ -1,0 +1,9 @@
+/sys/class/net/bond0/speed:1000
+/sys/class/net/bond0.100/speed:1000
+/sys/class/net/bond0.200/speed:1000
+/sys/class/net/eno1/speed:1000
+/sys/class/net/bond0/duplex:full
+/sys/class/net/bond0.100/duplex:full
+/sys/class/net/bond0.200/duplex:full
+/sys/class/net/eno1/duplex:full
+/sys/class/net/eno2/duplex:unknown

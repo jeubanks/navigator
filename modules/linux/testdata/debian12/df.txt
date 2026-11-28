@@ -1,0 +1,9 @@
+Filesystem     Type       1-blocks         Used     Available Capacity Mounted on
+udev           devtmpfs  16404754432            0   16404754432       0% /dev
+tmpfs          tmpfs      3286630400      1253376    3285377024       1% /run
+/dev/nvme0n1p2 ext4     502384062464 452145656218   24668356608      95% /
+tmpfs          tmpfs     16429301760            0   16429301760       0% /dev/shm
+tmpfs          tmpfs         5242880            0       5242880       0% /run/lock
+/dev/nvme0n1p1 vfat        535805952      6156288     529649664       2% /boot/efi
+/dev/sda       ext4    3936818806784 1181045641216 2555758698496      32% /srv
+tmpfs          tmpfs      3286626304            0    3286626304       0% /run/user/1000

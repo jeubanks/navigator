@@ -1,0 +1,14 @@
+apparmor.service                       loaded    active   exited  Load AppArmor profiles
+cron.service                           loaded    active   running Regular background program processing daemon
+dbus.service                           loaded    active   running D-Bus System Message Bus
+getty@tty1.service                     loaded    active   running Getty on tty1
+networking.service                     loaded    active   exited  Raise network interfaces
+nginx.service                          loaded    failed   failed  A high performance web server and a reverse proxy server
+plymouth.service                       not-found inactive dead    plymouth.service
+ssh.service                            loaded    active   running OpenBSD Secure Shell server
+systemd-journald.service               loaded    active   running Journal Service
+systemd-logind.service                 loaded    active   running User Login Management
+systemd-resolved.service               loaded    active   running Network Name Resolution
+systemd-timesyncd.service              loaded    active   running Network Time Synchronization
+ufw.service                            loaded    active   exited  Uncomplicated firewall
+unattended-upgrades.service            loaded    active   running Unattended Upgrades Shutdown

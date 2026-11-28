@@ -1,0 +1,10 @@
+apparmor.service                   enabled enabled
+cron.service                       enabled enabled
+getty@.service                     enabled enabled
+networking.service                 enabled enabled
+nginx.service                      enabled enabled
+ssh.service                        enabled enabled
+systemd-resolved.service           enabled enabled
+systemd-timesyncd.service          enabled enabled
+ufw.service                        enabled enabled
+unattended-upgrades.service        enabled enabled

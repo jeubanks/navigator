@@ -11,9 +11,13 @@ roadmap.
 ## Status
 
 Early scaffold. Working today: inventory with groups, labels and selectors;
-the module registry and engine; local exec; SSH with agent or key file auth,
-known_hosts verification and connection reuse; the Linux module (facts plus
-load and memory checks) over local or SSH; table, JSON and YAML output.
+the module registry and engine; local exec; SSH with agent, key file or
+password auth (prompted, or from the OS keyring), known_hosts verification
+and connection reuse; the Linux module over local or SSH, collecting OS,
+CPU, packages, services, block devices, filesystems, users and network
+configuration (interfaces, bonds, VLANs, bridges, routes, DNS, firewall,
+listening ports) and checking load, memory, filesystems and failed services;
+table, JSON and YAML output.
 MikroTik and Kubernetes are registered stubs. The TUI, apply, drift and
 reports come later.
 
@@ -35,6 +39,15 @@ Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
 `--kind`, and `-m/--module` for `collect` and `check`.
 
 Exit codes: `0` ok, `1` error, `2` a check failed or a target errored.
+
+SSH logins use keys by default. For hosts without a key, set
+`credentials: password` to be prompted once per user and host, or store the
+password in the OS keyring and use `credentials: keyring:<name>`:
+
+```sh
+./bin/nav keyring set navdev          # prompts, saves to Keychain / Secret Service / Credential Manager
+./bin/nav collect -t web-1 --ask-pass # or prompt for every selected SSH target
+```
 
 ## Development
 
