@@ -11,9 +11,11 @@ roadmap.
 ## Status
 
 Early scaffold. Working today: inventory with groups, labels and selectors;
-the module registry and engine; local exec; the Linux module (facts plus load
-and memory checks); table, JSON and YAML output. MikroTik and Kubernetes are
-registered stubs. SSH, the TUI, apply, drift and reports are next.
+the module registry and engine; local exec; SSH with agent or key file auth,
+known_hosts verification and connection reuse; the Linux module (facts plus
+load and memory checks) over local or SSH; table, JSON and YAML output.
+MikroTik and Kubernetes are registered stubs. The TUI, apply, drift and
+reports come later.
 
 ## Quick start
 

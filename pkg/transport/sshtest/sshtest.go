@@ -1,0 +1,275 @@
+// Package sshtest runs an in-process SSH server for tests, so SSH transports
+// and modules can be exercised without real hosts. Commands are answered by
+// a Handler instead of a shell.
+package sshtest
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+// Handler answers one exec request. ctx is cancelled when the client closes
+// the session or the connection drops. The return value is the exit status.
+type Handler func(ctx context.Context, cmd string, stdout, stderr io.Writer) int
+
+// Commands returns a Handler that replies with fixed stdout per command and
+// exits 127 for anything else, like a shell would.
+func Commands(out map[string]string) Handler {
+	return func(_ context.Context, cmd string, stdout, stderr io.Writer) int {
+		s, ok := out[cmd]
+		if !ok {
+			_, _ = fmt.Fprintf(stderr, "sh: %s: command not found\n", cmd)
+			return 127
+		}
+		_, _ = io.WriteString(stdout, s)
+		return 0
+	}
+}
+
+// Key is a generated ed25519 key pair.
+type Key struct {
+	Signer ssh.Signer
+	// PEM is the private key in OpenSSH format, unencrypted.
+	PEM []byte
+}
+
+// NewKey generates a key pair.
+func NewKey(t testing.TB) Key {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sg, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Key{Signer: sg, PEM: pem.EncodeToMemory(blk)}
+}
+
+// WriteFile writes the private key to dir/name with 0600 permissions and
+// returns its path.
+func (k Key) WriteFile(t testing.TB, dir, name string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, k.PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Server is a running test SSH server listening on 127.0.0.1.
+type Server struct {
+	Host    string
+	Port    int
+	HostKey ssh.Signer
+
+	handler    Handler
+	authorized map[string]bool
+	ln         net.Listener
+
+	mu      sync.Mutex
+	conns   map[net.Conn]bool
+	accepts atomic.Int64
+	execs   atomic.Int64
+	wg      sync.WaitGroup
+}
+
+// NewServer starts a server that accepts the given client public keys and
+// answers commands with h. It stops when the test ends.
+func NewServer(t testing.TB, h Handler, authorized ...ssh.PublicKey) *Server {
+	t.Helper()
+	hk := NewKey(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().(*net.TCPAddr)
+	s := &Server{
+		Host:       "127.0.0.1",
+		Port:       addr.Port,
+		HostKey:    hk.Signer,
+		handler:    h,
+		authorized: map[string]bool{},
+		ln:         ln,
+		conns:      map[net.Conn]bool{},
+	}
+	for _, k := range authorized {
+		s.authorized[string(k.Marshal())] = true
+	}
+	cfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if s.authorized[string(key.Marshal())] {
+				return nil, nil
+			}
+			return nil, errors.New("unauthorized key")
+		},
+	}
+	cfg.AddHostKey(hk.Signer)
+	s.wg.Add(1)
+	go s.serve(cfg)
+	t.Cleanup(s.Close)
+	return s
+}
+
+// Addr returns host:port.
+func (s *Server) Addr() string { return net.JoinHostPort(s.Host, strconv.Itoa(s.Port)) }
+
+// KnownHostsLine returns a known_hosts line for this server's host key.
+func (s *Server) KnownHostsLine() string {
+	return knownhosts.Line([]string{knownhosts.Normalize(s.Addr())}, s.HostKey.PublicKey())
+}
+
+// WriteKnownHosts writes a known_hosts file trusting this server to
+// dir/known_hosts and returns its path.
+func (s *Server) WriteKnownHosts(t testing.TB, dir string) string {
+	t.Helper()
+	p := filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(p, []byte(s.KnownHostsLine()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Accepts is the number of TCP connections accepted so far.
+func (s *Server) Accepts() int { return int(s.accepts.Load()) }
+
+// Execs is the number of exec requests handled so far.
+func (s *Server) Execs() int { return int(s.execs.Load()) }
+
+// DropConnections closes every open client connection, as a reboot or a
+// network blip would. The server keeps listening.
+func (s *Server) DropConnections() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		_ = c.Close()
+	}
+}
+
+// Close stops the server and closes all connections.
+func (s *Server) Close() {
+	_ = s.ln.Close()
+	s.DropConnections()
+	s.wg.Wait()
+}
+
+func (s *Server) serve(cfg *ssh.ServerConfig) {
+	defer s.wg.Done()
+	for {
+		c, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.accepts.Add(1)
+		s.mu.Lock()
+		s.conns[c] = true
+		s.mu.Unlock()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.handleConn(c, cfg)
+			s.mu.Lock()
+			delete(s.conns, c)
+			s.mu.Unlock()
+		}()
+	}
+}
+
+func (s *Server) handleConn(c net.Conn, cfg *ssh.ServerConfig) {
+	defer func() { _ = c.Close() }()
+	sc, chans, reqs, err := ssh.NewServerConn(c, cfg)
+	if err != nil {
+		return
+	}
+	defer func() { _ = sc.Close() }()
+	go ssh.DiscardRequests(reqs)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for nc := range chans {
+		if nc.ChannelType() != "session" {
+			_ = nc.Reject(ssh.UnknownChannelType, "only session channels")
+			continue
+		}
+		ch, creqs, err := nc.Accept()
+		if err != nil {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.handleSession(ch, creqs)
+		}()
+	}
+}
+
+func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
+	defer func() { _ = ch.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := false
+	done := make(chan struct{})
+	for {
+		select {
+		case <-done:
+			return
+		case req, ok := <-reqs:
+			if !ok {
+				// Client closed the channel: stop the command.
+				cancel()
+				if started {
+					<-done
+				}
+				return
+			}
+			switch {
+			case req.Type == "exec" && !started:
+				var p struct{ Command string }
+				if err := ssh.Unmarshal(req.Payload, &p); err != nil {
+					_ = req.Reply(false, nil)
+					continue
+				}
+				_ = req.Reply(true, nil)
+				started = true
+				s.execs.Add(1)
+				go func() {
+					defer close(done)
+					var out, errb bytes.Buffer
+					code := s.handler(ctx, p.Command, &out, &errb)
+					_, _ = ch.Write(out.Bytes())
+					_, _ = ch.Stderr().Write(errb.Bytes())
+					status := make([]byte, 4)
+					binary.BigEndian.PutUint32(status, uint32(code)) //nolint:gosec // exit codes are small
+					_, _ = ch.SendRequest("exit-status", false, status)
+					_ = ch.CloseWrite()
+				}()
+			case req.Type == "signal":
+				cancel()
+				_ = req.Reply(true, nil)
+			default:
+				_ = req.Reply(false, nil)
+			}
+		}
+	}
+}

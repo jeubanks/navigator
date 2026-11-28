@@ -12,6 +12,7 @@ import (
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
 	"github.com/jeubanks/navigator/pkg/output"
+	"github.com/jeubanks/navigator/pkg/transport"
 )
 
 func newVersionCmd(o *options) *cobra.Command {
@@ -95,15 +96,41 @@ func (s *selectFlags) selection() (inventory.Selection, error) {
 }
 
 func (o *options) selectTargets(s *selectFlags) ([]inventory.Target, error) {
+	_, targets, err := o.selectInventory(s)
+	return targets, err
+}
+
+func (o *options) selectInventory(s *selectFlags) (*inventory.Inventory, []inventory.Target, error) {
 	inv, err := o.loadInventory()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sel, err := s.selection()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return inv.Select(sel)
+	targets, err := inv.Select(sel)
+	return inv, targets, err
+}
+
+// sshPool builds the SSH connection pool for a run from inventory defaults,
+// with command-line flags taking precedence.
+func (o *options) sshPool(inv *inventory.Inventory) *transport.SSH {
+	d := inv.Defaults.SSH
+	opts := transport.SSHOptions{
+		KnownHosts:     d.KnownHosts,
+		Port:           d.Port,
+		ConnectTimeout: d.ConnectTimeout,
+		KeepAlive:      d.KeepAlive,
+		MaxSessions:    d.MaxSessions,
+	}
+	if len(o.knownHosts) > 0 {
+		opts.KnownHosts = o.knownHosts
+	}
+	if o.sshConnectTimeout > 0 {
+		opts.ConnectTimeout = o.sshConnectTimeout
+	}
+	return transport.NewSSH(opts)
 }
 
 func newInventoryCmd(o *options) *cobra.Command {
@@ -145,7 +172,7 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			targets, err := o.selectTargets(sf)
+			inv, targets, err := o.selectInventory(sf)
 			if err != nil {
 				return err
 			}
@@ -154,10 +181,17 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 					return fmt.Errorf("unknown module %q", m)
 				}
 			}
+			timeout := o.timeout
+			if !cmd.Flags().Changed("timeout") && inv.Defaults.Timeout > 0 {
+				timeout = inv.Defaults.Timeout
+			}
+			pool := o.sshPool(inv)
+			defer func() { _ = pool.Close() }()
 			eng := engine.New(o.reg, engine.Options{
 				Concurrency: o.concurrency,
-				Timeout:     o.timeout,
+				Timeout:     timeout,
 				Modules:     modules,
+				Dialer:      transport.NewDialer(pool),
 				Log:         o.log,
 			})
 			results := eng.Run(cmd.Context(), engine.Operation(op), targets)

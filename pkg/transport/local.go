@@ -7,12 +7,13 @@ import (
 	"os/exec"
 )
 
-// Local runs commands on this machine through sh -c.
+// Local runs commands on this machine: through sh -c on Unix-like systems
+// and cmd.exe /C on Windows.
 type Local struct{}
 
 // Run implements Transport.
 func (Local) Run(ctx context.Context, cmd string) (Result, error) {
-	c := exec.CommandContext(ctx, "sh", "-c", cmd)
+	c := localCommand(ctx, cmd)
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
 	err := c.Run()

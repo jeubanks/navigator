@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -47,6 +48,9 @@ type options struct {
 	timeout       time.Duration
 	verbose       bool
 
+	knownHosts        []string
+	sshConnectTimeout time.Duration
+
 	format output.Format
 	log    *slog.Logger
 }
@@ -79,6 +83,8 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 	pf.IntVar(&o.concurrency, "concurrency", 8, "maximum targets processed at once")
 	pf.DurationVar(&o.timeout, "timeout", 30*time.Second, "per-target timeout")
 	pf.BoolVarP(&o.verbose, "verbose", "v", false, "verbose logging to stderr")
+	pf.StringSliceVar(&o.knownHosts, "known-hosts", nil, "SSH known_hosts files (default ~/.ssh/known_hosts or defaults.ssh.known_hosts)")
+	pf.DurationVar(&o.sshConnectTimeout, "ssh-connect-timeout", 0, "SSH connect and handshake timeout (default 10s or defaults.ssh.connect_timeout)")
 
 	root.AddCommand(
 		newVersionCmd(o),
@@ -93,7 +99,8 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 
 // loadInventory resolves the inventory path. With no flag, no env var and no
 // ./navigator.yaml, it falls back to a single local host so the tool works
-// out of the box.
+// out of the box. The fallback's platform is the controller's OS, so on
+// macOS or Windows no Linux-only module claims it.
 func (o *options) loadInventory() (*inventory.Inventory, error) {
 	path := o.inventoryPath
 	if path == "" {
@@ -102,7 +109,7 @@ func (o *options) loadInventory() (*inventory.Inventory, error) {
 	if path == "" {
 		if _, err := os.Stat(DefaultInventory); errors.Is(err, os.ErrNotExist) {
 			return &inventory.Inventory{Targets: []inventory.Target{{
-				Name: "localhost", Kind: inventory.KindHost, Platform: "linux", Transport: "local",
+				Name: "localhost", Kind: inventory.KindHost, Platform: runtime.GOOS, Transport: "local",
 			}}}, nil
 		}
 		path = DefaultInventory
