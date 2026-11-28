@@ -1,4 +1,4 @@
-BINARY  := navigator
+BINARY  := nav$(if $(filter Windows_NT,$(OS)),.exe,)
 PKG     := github.com/jeubanks/navigator
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
@@ -12,8 +12,8 @@ LDFLAGS := -s -w \
 
 all: lint test build ## Lint, test and build
 
-build: ## Build bin/navigator
-	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/navigator
+build: ## Build bin/nav
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/nav
 
 test: ## Run unit tests
 	go test ./...

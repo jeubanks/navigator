@@ -1,6 +1,6 @@
 # Navigator design
 
-Navigator is a single Go binary for diagnosing and configuring Linux hosts,
+Navigator is a single Go binary, `nav`, for diagnosing and configuring Linux hosts,
 network switches and clusters. It has a full CLI for scripting and CI, and a
 TUI for interactive browsing of systems, configurations and reports. Both are
 thin layers over one core library, so anything the TUI can do is also
@@ -33,7 +33,7 @@ Non-goals (for now):
 ## Repository layout
 
 ```
-cmd/navigator/        main package; wires modules and runs the CLI
+cmd/nav/              main package (binary `nav`); wires modules and runs the CLI
 internal/cli/         Cobra commands (thin: parse flags, call engine, render)
 internal/tui/         Bubble Tea TUI (planned)
 internal/version/     build metadata set via -ldflags
@@ -57,7 +57,7 @@ examples/             sample inventory files
 
 Modules are compiled in and register themselves with a registry from an
 `init()` function. `modules/all` blank-imports every built-in module, and
-`cmd/navigator` imports `modules/all`. This keeps the binary static, makes
+`cmd/nav` imports `modules/all`. This keeps the binary static, makes
 modules type-checked against the core, and avoids the platform and version
 coupling of Go's `plugin` package.
 
@@ -199,17 +199,17 @@ Targeting flags on every command that touches targets: `--target/-t name`
 (repeatable), `--group/-g`, `--selector/-l key=value,...`, `--module/-m`.
 
 ```
-navigator version
-navigator modules list
-navigator inventory list   [-l role=leaf]
-navigator collect          [-g lab] [-m linux]
-navigator check            [-l site=dc1]          # exit 2 on fail/error
-navigator discover         (planned)
-navigator plan / apply     (planned)
-navigator diff / baseline  (planned)
-navigator report           (planned: markdown, html)
-navigator tui              (planned)
-navigator completion       bash|zsh|fish|powershell
+nav version
+nav modules list
+nav inventory list   [-l role=leaf]
+nav collect          [-g lab] [-m linux]
+nav check            [-l site=dc1]          # exit 2 on fail/error
+nav discover         (planned)
+nav plan / apply     (planned)
+nav diff / baseline  (planned)
+nav report           (planned: markdown, html)
+nav tui              (planned)
+nav completion       bash|zsh|fish|powershell
 ```
 
 Exit codes: `0` success, `1` usage or runtime error, `2` one or more checks
@@ -272,7 +272,7 @@ run, and are summarised at the end.
 Apply is always a two-step flow:
 
 1. **Plan:** the module reads current state and produces a `Plan` with a
-   human-readable diff. `navigator plan` stops here (dry run).
+   human-readable diff. `nav plan` stops here (dry run).
 2. **Apply:** take a backup (RouterOS `/export`, Kubernetes object YAML,
    Linux file copies), apply, verify, and roll back automatically if verify
    fails. RouterOS also supports safe mode, so a lost session reverts changes.
@@ -285,13 +285,13 @@ Every apply writes an audit entry (who, when, target, plan hash, result) to
 
 `pkg/output` renders any result as a table (`text/tabwriter`), JSON or YAML.
 Table output is for people; JSON and YAML are stable for scripts and CI.
-Reports (`navigator report`) render collected facts and check results to
+Reports (`nav report`) render collected facts and check results to
 Markdown and HTML through `text/template` and `html/template`.
 
 ## Baselines and drift
 
-`navigator baseline save` stores facts and config for selected targets as a
-named snapshot. `navigator diff --baseline <name>` collects again and shows
+`nav baseline save` stores facts and config for selected targets as a
+named snapshot. `nav diff --baseline <name>` collects again and shows
 what changed, with ignore rules for volatile keys (uptime, counters). The
 same diff engine powers plan output.
 

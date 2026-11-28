@@ -1,6 +1,6 @@
 # Navigator
 
-Navigator is a single Go binary for diagnosing and configuring Linux hosts,
+Navigator (`nav`) is a single Go binary for diagnosing and configuring Linux hosts,
 network switches and clusters, with a full CLI and (soon) a TUI over the same
 core library.
 
@@ -21,10 +21,10 @@ reports come later.
 
 ```sh
 make build
-./bin/navigator modules list
-./bin/navigator check                       # no inventory: checks localhost
-./bin/navigator collect -o json
-./bin/navigator inventory list -i examples/inventory.yaml -l site=dc1 --kind switch
+./bin/nav modules list
+./bin/nav check                       # no inventory: checks localhost
+./bin/nav collect -o json
+./bin/nav inventory list -i examples/inventory.yaml -l site=dc1 --kind switch
 ```
 
 Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default

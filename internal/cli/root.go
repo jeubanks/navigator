@@ -59,7 +59,7 @@ type options struct {
 func NewRootCmd(reg *module.Registry) *cobra.Command {
 	o := &options{reg: reg}
 	root := &cobra.Command{
-		Use:           "navigator",
+		Use:           "nav",
 		Short:         "Diagnose and configure Linux hosts, switches and clusters",
 		SilenceUsage:  true,
 		SilenceErrors: true,

@@ -1,8 +1,8 @@
 version: 2
 
 builds:
-  - main: ./cmd/navigator
-    binary: navigator
+  - main: ./cmd/nav
+    binary: nav
     env: [CGO_ENABLED=0]
     goos: [linux, darwin]
     goarch: [amd64, arm64]
