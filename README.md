@@ -20,7 +20,11 @@ listening ports) and checking load, memory, filesystems and failed services;
 table, JSON and YAML output. The MikroTik module reads RouterOS read-only over
 the v7 REST API or SSH (v6 and v7): identity, resources, interfaces, bridges
 and VLANs, addresses, routes, MNDP/LLDP/CDP neighbours, the bridge host table
-and ARP, with health checks and map links labelled by confidence.
+and ARP, with health checks and map links labelled by confidence. The SNMP
+module reads any vendor's switch or router over SNMP v1, v2c or v3 (GET and
+WALK only) through standard MIBs (IF-MIB, BRIDGE and Q-BRIDGE, LLDP, CDP,
+IP-MIB, IP-FORWARD, BGP4, OSPF, IEEE 802.3ad LAG, ENTITY and HOST-RESOURCES)
+and fills the same map and routing model, so checks and links work the same.
 Kubernetes is a registered stub. The TUI, apply, drift and
 reports come later.
 
@@ -50,6 +54,22 @@ password in the OS keyring and use `credentials: keyring:<name>`:
 ```sh
 ./bin/nav keyring set navdev          # prompts, saves to Keychain / Secret Service / Credential Manager
 ./bin/nav collect -t web-1 --ask-pass # or prompt for every selected SSH target
+```
+
+SNMP targets use `transport: snmp` (implied by `platform: snmp`). The v2c
+community, or the SNMPv3 auth and privacy passwords, are credential
+references too (`keyring:<name>`, `env:<VAR>` or `password`), and SNMP
+targets never inherit credentials from `defaults`:
+
+```yaml
+- name: sw-access-1
+  kind: switch
+  platform: snmp
+  address: 10.0.0.21
+  credentials: keyring:sw-snmp          # nav keyring set sw-snmp
+  vars:
+    snmp_version: 2c                    # or 3, with snmp_user, snmp_auth_protocol,
+                                        # snmp_priv_protocol, snmp_priv_credentials
 ```
 
 Root-only facts (firewall rules, socket owners) use sudo when a target sets

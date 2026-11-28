@@ -203,7 +203,12 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 			if err := pool.PreparePasswords(targets); err != nil {
 				return err
 			}
+			secrets := o.secrets()
+			if err := prepareSNMP(targets, secrets); err != nil {
+				return err
+			}
 			eng := engine.New(o.reg, engine.Options{
+				Secrets:     secrets,
 				Concurrency: o.concurrency,
 				Timeout:     timeout,
 				Modules:     modules,

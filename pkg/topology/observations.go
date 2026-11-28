@@ -122,6 +122,7 @@ type ARPEntry struct {
 // VLAN is one VLAN's port membership on a bridge.
 type VLAN struct {
 	ID       int      `json:"id" yaml:"id"`
+	Name     string   `json:"name,omitempty" yaml:"name,omitempty"`
 	Bridge   string   `json:"bridge,omitempty" yaml:"bridge,omitempty"`
 	Tagged   []string `json:"tagged,omitempty" yaml:"tagged,omitempty"`
 	Untagged []string `json:"untagged,omitempty" yaml:"untagged,omitempty"`

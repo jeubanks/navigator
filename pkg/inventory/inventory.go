@@ -43,6 +43,7 @@ type Target struct {
 
 	// Credentials is a reference (for example "keyring:sw-core" or
 	// "env:ROUTEROS_PASSWORD"), never a secret.
+	// Over SNMP it is the v2c community, or the v3 auth password.
 	Credentials string `json:"credentials,omitempty" yaml:"credentials,omitempty"`
 
 	// BecomeCredentials says where the sudo password comes from when a
@@ -152,7 +153,7 @@ func (inv *Inventory) validateTransports() error {
 		if t.Port < 0 || t.Port > 65535 {
 			return fmt.Errorf("inventory: target %q has invalid port %d", t.Name, t.Port)
 		}
-		if (t.Transport == "ssh" || t.Transport == "api") && t.Address == "" {
+		if (t.Transport == "ssh" || t.Transport == "api" || t.Transport == "snmp") && t.Address == "" {
 			return fmt.Errorf("inventory: target %q uses %s but has no address", t.Name, t.Transport)
 		}
 	}
@@ -162,8 +163,17 @@ func (inv *Inventory) validateTransports() error {
 func (inv *Inventory) applyDefaults() {
 	for i := range inv.Targets {
 		t := &inv.Targets[i]
+		if t.Transport == "" && t.Platform == "snmp" {
+			t.Transport = "snmp"
+		}
 		if t.Transport == "" {
 			t.Transport = inv.Defaults.Transport
+		}
+		if t.Transport == "snmp" {
+			// Default credentials are for SSH. Sent as an SNMP community
+			// they would cross the network in clear text, so SNMP
+			// targets name their own.
+			continue
 		}
 		if t.User == "" {
 			t.User = inv.Defaults.User
@@ -174,7 +184,6 @@ func (inv *Inventory) applyDefaults() {
 		if t.BecomeCredentials == "" {
 			t.BecomeCredentials = inv.Defaults.BecomeCredentials
 		}
-
 	}
 }
 
