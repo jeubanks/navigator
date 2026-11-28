@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// StateDir is where nav keeps snapshots: $XDG_STATE_HOME/navigator or
+// StateDir is where nav keeps its data (snapshots, projects, baselines): $XDG_STATE_HOME/navigator or
 // ~/.local/state/navigator on Linux and macOS, %LocalAppData%\navigator on
 // Windows. NAVIGATOR_STATE_DIR overrides it.
 func StateDir() (string, error) {
@@ -39,21 +39,33 @@ func StateDir() (string, error) {
 	return filepath.Join(home, ".local", "state", "navigator"), nil
 }
 
-// ScanDir is the directory holding one network's snapshots.
-func ScanDir(network string) (string, error) {
-	d, err := StateDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(d, "scans", safeName(network)), nil
+// Store keeps snapshots on disk, one directory per network under Dir.
+// Each project site has its own store; the default one is DefaultStore.
+type Store struct {
+	// Dir holds <network>/<time>.json.
+	Dir string
 }
 
-// Save writes s as <scans>/<network>/<time>.json and returns the path.
-func Save(s *Snapshot) (string, error) {
-	dir, err := ScanDir(s.Network)
+// DefaultStore is the store of the default project: <StateDir>/scans.
+func DefaultStore() (Store, error) {
+	d, err := StateDir()
 	if err != nil {
-		return "", err
+		return Store{}, err
 	}
+	return Store{Dir: filepath.Join(d, "scans")}, nil
+}
+
+// ScanDir is the directory holding one network's snapshots.
+func (st Store) ScanDir(network string) string {
+	return filepath.Join(st.Dir, safeName(network))
+}
+
+// Save writes s as <Dir>/<network>/<time>.json and returns the path.
+func (st Store) Save(s *Snapshot) (string, error) {
+	if st.Dir == "" {
+		return "", errors.New("snapshot store has no directory")
+	}
+	dir := st.ScanDir(s.Network)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -89,8 +101,8 @@ func Load(path string) (*Snapshot, error) {
 var ErrNoSnapshot = errors.New("no saved snapshot")
 
 // Latest returns the path of the newest saved snapshot of network.
-func Latest(network string) (string, error) {
-	paths, err := List(network)
+func (st Store) Latest(network string) (string, error) {
+	paths, err := st.List(network)
 	if err != nil {
 		return "", err
 	}
@@ -101,11 +113,11 @@ func Latest(network string) (string, error) {
 }
 
 // List returns the paths of network's saved snapshots, oldest first.
-func List(network string) ([]string, error) {
-	dir, err := ScanDir(network)
-	if err != nil {
-		return nil, err
+func (st Store) List(network string) ([]string, error) {
+	if st.Dir == "" {
+		return nil, nil
 	}
+	dir := st.ScanDir(network)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -127,10 +139,30 @@ func List(network string) ([]string, error) {
 	return out, nil
 }
 
+// Networks lists the networks that have a saved snapshot, by directory
+// name.
+func (st Store) Networks() ([]string, error) {
+	entries, err := os.ReadDir(st.Dir)
+	if errors.Is(err, os.ErrNotExist) || st.Dir == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 // Before returns the newest snapshot of network saved before t, or
 // ErrNoSnapshot.
-func Before(network string, t time.Time) (string, error) {
-	paths, err := List(network)
+func (st Store) Before(network string, t time.Time) (string, error) {
+	paths, err := st.List(network)
 	if err != nil {
 		return "", err
 	}

@@ -39,9 +39,12 @@ func (m Model) checkTableHeight() int { return max(1, m.bodyHeight()-6) }
 // layout sizes the detail viewport for the current tab.
 func (m *Model) layout() {
 	w, h := max(m.width, minWidth), m.bodyHeight()
-	if m.tab == tabMap {
+	switch m.tab {
+	case tabMap:
 		m.detail.Width, m.detail.Height = w, h-2
-	} else {
+	case tabDrift:
+		m.detail.Width, m.detail.Height = w, max(1, h-m.driftListHeight())
+	default:
 		m.detail.Width, m.detail.Height = max(10, w-m.listWidth()-3), h
 	}
 	m.refresh()
@@ -63,6 +66,8 @@ func (m *Model) refresh() {
 		content = m.factsDetail()
 	case tabMap:
 		content = m.mapContent()
+	case tabDrift:
+		content = m.driftContent()
 	default:
 		return
 	}
@@ -90,6 +95,8 @@ func (m Model) View() string {
 		body = m.checksView()
 	case m.tab == tabMap:
 		body = m.mapPane()
+	case m.tab == tabDrift:
+		body = m.driftPane()
 	default:
 		body = m.splitView()
 	}
@@ -115,6 +122,9 @@ func (m Model) header() string {
 		src = "no inventory (this machine)"
 	}
 	right := styleDim.Render(fmt.Sprintf("%s · %d targets", src, len(m.cfg.Targets)))
+	if m.cfg.Scope != "" && m.cfg.Scope != "default" {
+		right = styleHead.Render("project "+m.cfg.Scope) + styleDim.Render(" · ") + right
+	}
 	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right)
 	line := left
 	if gap > 0 {
@@ -144,12 +154,14 @@ func (m Model) footer() string {
 }
 
 func (m Model) keyHelp() string {
-	common := "1-4/tab views · c/C collect · r/R check · ? help · q quit"
+	common := "1-5/tab views · c/C collect · r/R check · ? help · q quit"
 	switch m.tab {
 	case tabChecks:
 		return "j/k move · s status · t this target · " + common
 	case tabMap:
 		return "v tree/links/findings · n network · H hosts · u reload · ←↑↓→ scroll · " + common
+	case tabDrift:
+		return "j/k baseline · enter vs saved · d vs live · u reload · pgup/pgdn scroll · " + common
 	case tabFacts:
 		return "j/k move · / targets · f facts filter · enter/→ scroll · " + common
 	default:
@@ -191,6 +203,15 @@ func (m Model) cliHint() string {
 		}
 		if m.hosts && m.mapView == mapTree {
 			args = append(args, "--hosts")
+		}
+	case tabDrift:
+		if len(m.baselines) == 0 {
+			args = append(args, "baseline", "list")
+			break
+		}
+		args = append(args, "diff", m.baselines[m.baseCursor].Name)
+		if m.report != nil && m.reportTo == "latest" {
+			args = append(args, "latest")
 		}
 	}
 	if m.cfg.InventoryFlag != "" {
@@ -541,10 +562,10 @@ func (m Model) mapContent() string {
 
 func (m Model) helpView() string {
 	help := `Navigator TUI. It only reads: collecting facts and running checks are the
-same read-only operations as nav collect and nav check, and the map is drawn
-from the latest saved snapshot.
+same read-only operations as nav collect and nav check, the map is drawn
+from the latest saved snapshot, and Drift compares saved baselines.
 
-  1 2 3 4, tab      Inventory, Facts, Checks, Map
+  1-5, tab          Inventory, Facts, Checks, Map, Drift
   j/k, ↑/↓          move; pgup/pgdown, g/G jump
   enter, →          scroll the detail pane; ← or esc goes back
   /                 filter targets: words match name, address, kind,
@@ -555,6 +576,8 @@ from the latest saved snapshot.
   f                 Facts: filter keys and values (esc clears)
   s, t              Checks: cycle the status filter, only the selected target
   v, n, H, u        Map: tree/links/findings, next network, list hosts, reload
+  enter, d, u       Drift: diff the baseline with the saved runs / the
+                    targets now (read-only), reload the baselines
   ?                 this help (any key closes it)
   q, ctrl+c         quit
 

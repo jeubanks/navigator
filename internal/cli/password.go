@@ -107,7 +107,8 @@ func newKeyringCmd(o *options) *cobra.Command {
 		Use:   "keyring",
 		Short: "Store passwords and SNMP communities in the OS keyring for keyring:<name> credentials",
 		Long: `Store secrets in the OS keyring (macOS Keychain, Secret Service on
-Linux, Windows Credential Manager) under the service "navigator": SSH and
+Linux, Windows Credential Manager) under the service "navigator" ("navigator/<project>" in a project, so
+customers never share stored passwords): SSH and
 API passwords, SNMP communities, and SNMPv3 auth and privacy passwords. A
 target with credentials: keyring:<name> then uses that secret, so it never
 has to appear in the inventory.`,
@@ -146,7 +147,7 @@ has to appear in the inventory.`,
 			if err := keyringSet(name, pw); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "stored keyring:%s\n", name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "stored keyring:%s%s\n", name, keyringScopeNote())
 			return nil
 		},
 	}
@@ -159,12 +160,20 @@ has to appear in the inventory.`,
 			if err := keyringDelete(args[0]); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "deleted keyring:%s\n", args[0])
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "deleted keyring:%s%s\n", args[0], keyringScopeNote())
 			return nil
 		},
 	}
 	cmd.AddCommand(set, del)
 	return cmd
+}
+
+// keyringScopeNote names the keyring service when a project has its own.
+func keyringScopeNote() string {
+	if s := transport.CurrentKeyringService(); s != transport.KeyringService {
+		return " (service " + s + ")"
+	}
+	return ""
 }
 
 func trimNewline(s string) string {

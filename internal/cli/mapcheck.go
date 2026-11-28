@@ -40,7 +40,7 @@ on the latest snapshot. Exit code 2 when a check fails.`,
 				return err
 			}
 			if newDevices {
-				prev, err = previousSnapshot(mf, s)
+				prev, err = o.previousSnapshot(mf, s)
 				if errors.Is(err, topology.ErrNoSnapshot) {
 					_, _ = fmt.Fprintf(o.stderr, "note: no earlier snapshot of %s to compare with; topology.new-device skipped\n", mf.network)
 				} else if err != nil {
@@ -68,13 +68,16 @@ on the latest snapshot. Exit code 2 when a check fails.`,
 
 // previousSnapshot is the snapshot saved before s: the one before the file
 // drawn, or the latest when s was read live and not saved.
-func previousSnapshot(mf *mapFlags, s *topology.Snapshot) (*topology.Snapshot, error) {
+func (o *options) previousSnapshot(mf *mapFlags, s *topology.Snapshot) (*topology.Snapshot, error) {
+	st, err := o.store()
+	if err != nil {
+		return nil, err
+	}
 	var path string
-	var err error
 	if mf.path != "" {
-		path, err = topology.Before(s.Network, s.FinishedAt)
+		path, err = st.Before(s.Network, s.FinishedAt)
 	} else {
-		path, err = topology.Latest(s.Network)
+		path, err = st.Latest(s.Network)
 	}
 	if err != nil {
 		return nil, err
@@ -103,7 +106,11 @@ func topologyChecks(s *topology.Snapshot, prev *topology.Snapshot) []module.Chec
 // to a nav check run. With a target selection only findings about the
 // selected targets are kept.
 func (o *options) mapChecksForRun(network string, selected []string, all bool) (*engine.Result, error) {
-	path, err := topology.Latest(network)
+	st, err := o.store()
+	if err != nil {
+		return nil, err
+	}
+	path, err := st.Latest(network)
 	if errors.Is(err, topology.ErrNoSnapshot) {
 		return nil, nil
 	}

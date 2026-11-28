@@ -53,6 +53,11 @@ type Config struct {
 	Network  string
 	// ASCII draws the map tree with ASCII only.
 	ASCII bool
+	// Scope names the project and site ("acme/hq"), or "default".
+	Scope string
+	// Drift lists and compares baselines for the Drift view; nil leaves
+	// the view empty.
+	Drift DriftBackend
 	// Prompter carries password prompts from the backend to the TUI. Nil
 	// means the backend never prompts.
 	Prompter *Prompter

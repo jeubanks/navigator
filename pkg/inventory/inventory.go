@@ -121,6 +121,17 @@ type Inventory struct {
 	Access    map[string]Profile `json:"access,omitempty" yaml:"access,omitempty"`
 	Targets   []Target           `json:"targets" yaml:"targets"`
 	Discovery Discovery          `json:"discovery,omitempty" yaml:"discovery,omitempty"`
+	// Drift tunes nav diff and nav baseline.
+	Drift Drift `json:"drift,omitempty" yaml:"drift,omitempty"`
+}
+
+// Drift holds the optional settings of nav diff.
+type Drift struct {
+	// Ignore lists fact key patterns nav diff leaves out, on top of the
+	// built-in volatile ones (uptime, counters, usage). A pattern without
+	// a dot matches any one segment of a dotted key ("uptime*"); with a
+	// dot it matches the whole key ("system.kernel").
+	Ignore []string `json:"ignore,omitempty" yaml:"ignore,omitempty"`
 }
 
 // Discovery holds the optional settings of nav discover.

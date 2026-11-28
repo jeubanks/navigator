@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +49,7 @@ func TestTUICommand(t *testing.T) {
 	}
 	// With a saved map, Snapshot loads it and MapChecks runs the topology checks.
 	s := topology.Build(nil, topology.BuildOptions{Network: "lab"})
-	if _, err := topology.Save(s); err != nil {
+	if _, err := (topology.Store{Dir: filepath.Join(os.Getenv("NAVIGATOR_STATE_DIR"), "scans")}).Save(s); err != nil {
 		t.Fatal(err)
 	}
 	loaded, path, err := b.Snapshot("lab")

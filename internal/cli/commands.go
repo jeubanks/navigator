@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -245,12 +246,13 @@ func (o *options) executeCtx(ctx context.Context, timeoutSet bool, rf *runFlags,
 func newRunCmd(o *options, op, short string) *cobra.Command {
 	rf := &runFlags{}
 	var network string
-	var noTopology bool
+	var noTopology, save bool
 	cmd := &cobra.Command{
 		Use:   op,
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			started := time.Now().UTC()
 			results, targets, err := o.runEngine(cmd, rf, engine.Operation(op))
 			if err != nil {
 				return err
@@ -278,6 +280,11 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 			if err := o.render(cmd.OutOrStdout(), td); err != nil {
 				return err
 			}
+			if save {
+				if err := o.saveRun(cmd.ErrOrStderr(), op, started, results); err != nil {
+					return err
+				}
+			}
 			if engine.Failed(results) {
 				return errChecksFailed
 			}
@@ -285,6 +292,7 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 		},
 	}
 	rf.register(cmd)
+	cmd.Flags().BoolVar(&save, "save", false, "save the results in the site's runs, for nav diff latest and nav runs list")
 	if op == string(engine.OpCheck) {
 		cmd.Flags().StringVar(&network, "network", "default", "network whose latest saved snapshot feeds the topology checks")
 		cmd.Flags().BoolVar(&noTopology, "no-topology", false, "leave out the topology checks (topology.*) from the latest saved snapshot")

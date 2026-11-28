@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/jeubanks/navigator/pkg/drift"
 	"github.com/jeubanks/navigator/pkg/engine"
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
@@ -27,9 +28,10 @@ const (
 	tabFacts
 	tabChecks
 	tabMap
+	tabDrift
 )
 
-var tabNames = []string{"Inventory", "Facts", "Checks", "Map"}
+var tabNames = []string{"Inventory", "Facts", "Checks", "Map", "Drift"}
 
 type pane int
 
@@ -103,6 +105,12 @@ type Model struct {
 	findings []module.CheckResult
 	mapView  int
 	hosts    bool
+
+	baselines    []*drift.Baseline
+	baselinesErr error
+	baseCursor   int
+	report       *drift.Report
+	reportTo     string
 
 	running string
 	runOp   string
@@ -226,6 +234,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pwInput.Focus()
 	case runDoneMsg:
 		return m.finishRun(msg), nil
+	case driftDoneMsg:
+		return m.finishDiff(msg), nil
 	case spinner.TickMsg:
 		if m.running == "" {
 			return m, nil
@@ -314,17 +324,17 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		m.help = true
 		return m, nil
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		m.setTab(tab(k[0] - '1'))
 		return m, nil
 	case "tab":
-		m.setTab((m.tab + 1) % 4)
+		m.setTab((m.tab + 1) % tab(len(tabNames)))
 		return m, nil
 	case "shift+tab":
-		m.setTab((m.tab + 3) % 4)
+		m.setTab((m.tab + tab(len(tabNames)) - 1) % tab(len(tabNames)))
 		return m, nil
 	case "/":
-		if m.tab != tabMap {
+		if m.tab != tabMap && m.tab != tabDrift {
 			m.filtering = true
 			m.focus = paneList
 			return m, m.filter.Focus()
@@ -345,7 +355,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.refresh()
 			return m, nil
 		}
-		if m.focus == paneDetail && m.tab != tabMap {
+		if m.focus == paneDetail && m.tab != tabMap && m.tab != tabDrift {
 			m.focus = paneList
 			return m, nil
 		}
@@ -363,6 +373,8 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.checksKey(k)
 	case tabMap:
 		return m.mapKey(msg)
+	case tabDrift:
+		return m.driftKey(msg)
 	default:
 		return m.listKey(msg)
 	}
@@ -384,8 +396,11 @@ func (m *Model) setTab(t tab) {
 	if t == tabMap && m.tab != tabMap {
 		m.loadSnapshot()
 	}
+	if t == tabDrift && m.tab != tabDrift {
+		m.loadBaselines()
+	}
 	m.tab = t
-	if t == tabMap {
+	if t == tabMap || t == tabDrift {
 		m.focus = paneDetail
 	} else if m.focus == paneDetail && t == tabChecks {
 		m.focus = paneList
