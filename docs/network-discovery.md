@@ -346,11 +346,14 @@ The Kubernetes module adds nodes as devices (role `k8s-node`) with their
 host with the same address. Pod and service networking (CNI overlays) is out
 of scope for this design.
 
-### SNMP (later, for other vendors)
+### SNMP
 
 `pkg/transport/snmp` wraps `github.com/gosnmp/gosnmp` (BSD-2-Clause, so
-fine for MIT). A generic `snmp` module implements `Mapper` for any target
-with `platform: snmp` or a known `sysObjectID`, reading by standard MIB:
+fine for MIT) behind an interface that offers only GET and WALK. The generic
+`modules/snmp` module implements `Collector`, `Checker`, `Mapper` and
+`Discoverer` for any switch target with `transport: snmp` (or
+`platform: snmp`, which implies it), whatever its platform, reading by
+standard MIB:
 
 | MIB | Data |
 |-----|------|
@@ -361,11 +364,33 @@ with `platform: snmp` or a known `sysObjectID`, reading by standard MIB:
 | BRIDGE-MIB `dot1dTpFdbTable`, `dot1dBasePortTable`, `dot1dStpPortTable` | FDB, bridge port to ifIndex, STP state |
 | Q-BRIDGE-MIB `dot1qTpFdbTable`, `dot1qVlanStaticTable`, `dot1qPvid` | VLAN-aware FDB, VLAN membership, native VLAN |
 | IP-MIB `ipNetToPhysicalTable` (with `ipNetToMediaTable` fallback) | ARP |
-| POWER-ETHERNET-MIB | PoE |
+| IP-MIB `ipAddrTable`, `ipAddressTable` | IPv4 and IPv6 addresses |
+| IP-FORWARD-MIB `inetCidrRouteTable` (with `ipCidrRouteTable` fallback) | Routes, capped by `max_routes` |
+| IF-MIB `ifStackTable`, IEEE8023-LAG-MIB `dot3adAggPortTable` | LAG members, LACP partner and state |
+| BGP4-MIB `bgpPeerTable`, OSPF-MIB | BGP peers, OSPF areas, interfaces and neighbours |
+| ENTITY-MIB, ENTITY-SENSOR-MIB, HOST-RESOURCES-MIB | Model, serial, sensors, CPU, memory, storage |
+| MIKROTIK-MIB | Serial, firmware, health gauges (RouterOS only) |
 
-v2c and v3 (SHA/AES) are both supported from the first SNMP release;
-community strings and v3 keys are credential references like everything else
-(`keyring:snmp-site-a`), never in the inventory.
+Tables an agent lacks cost one request: when a table's first column is
+empty the rest are not asked for. Requests go one at a time, and each
+column stops at `vars.snmp_max_rows` (default 50000). Polling switch1 (a
+CRS328) reads about 1400 variables in two seconds.
+
+RouterOS has no Q-BRIDGE VLAN tables, only `dot1qPvid`, so on RouterOS the
+VLAN list comes from port PVIDs (untagged membership only). It sends LLDP
+chassis and port IDs as text MACs, which the parser accepts as well as raw
+octets.
+
+v1, v2c and v3 (noAuthNoPriv, authNoPriv, authPriv with MD5, SHA-1 or SHA-2
+auth and DES or AES privacy) are supported. Community strings and v3
+passwords are credential references like everything else
+(`keyring:snmp-site-a`, `env:<VAR>`, or `password` to prompt), never in the
+inventory, and SNMP targets never inherit `defaults.credentials`, so an SSH
+password can never go out as a clear-text community. Settings are target
+vars: `snmp_version`, `snmp_user`, `snmp_security_level`,
+`snmp_auth_protocol`, `snmp_priv_protocol`, `snmp_priv_credentials`,
+`snmp_context`, `snmp_transport` (udp or tcp), `snmp_timeout`,
+`snmp_retries` and `snmp_max_repetitions`.
 
 ## Crawl
 
@@ -630,7 +655,7 @@ The roadmap in design.md is built one step at a time. John agreed to this placem
 | 11 Basic TUI | (was 10) Inventory and check views, plus the Map tree view. |
 | **12 (new) Sweep and inventory proposals** | `nav scan`, OS neighbour tables on all three platforms, identify, OUI, MNDP listener, crawl with scope, `nav discover --write`. |
 | 13–15 | (were 11–13) Plan/apply, baselines and drift (adds `nav map diff`), packaging. |
-| **Later** | SNMP transport and generic `snmp` module for other vendors; wireless links; TUI export; scheduled scans. |
+| **Later** | LLDP-V2-MIB and vendor MIBs beyond MikroTik for the SNMP module; wireless links; TUI export; scheduled scans. |
 
 This keeps the first map useful early, since a MikroTik network can be
 mapped entirely from authenticated REST without any scanning, and puts the

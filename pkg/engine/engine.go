@@ -34,7 +34,10 @@ type Options struct {
 	Timeout     time.Duration // per target; default 30s
 	Modules     []string      // restrict to these module names; empty = all
 	Dialer      transport.Dialer
-	Log         *slog.Logger
+	// Secrets resolves credential references for transports other than
+	// SSH (SNMP). Nil reads the OS keyring and environment, with no prompt.
+	Secrets *transport.Secrets
+	Log     *slog.Logger
 }
 
 // Result is the outcome of one module on one target.
@@ -119,6 +122,7 @@ func (e *Engine) runTarget(ctx context.Context, op Operation, t inventory.Target
 	}
 
 	env := module.NewEnv(t, e.opts.Dialer, e.opts.Log)
+	env.Secrets = e.opts.Secrets
 	defer func() { _ = env.Close() }()
 
 	var out []Result

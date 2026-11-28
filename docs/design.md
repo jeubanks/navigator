@@ -45,11 +45,13 @@ pkg/module/           module interfaces, result types, registry
 pkg/engine/           concurrent fan-out of modules across targets
 pkg/transport/        exec transports (local, SSH) and the Transport interface
 pkg/transport/fixture recorded-output transport for tests
+pkg/transport/snmp    read-only SNMP client (GET and WALK) over gosnmp
 pkg/output/           table / JSON / YAML renderers
 pkg/topology/         vendor-neutral map and routing model (observations, links, BGP, OSPF, LAGs)
 pkg/netcheck/         BGP, OSPF and bond checks over that model, shared by modules
 modules/linux/        Linux host diagnostics
 modules/mikrotik/     MikroTik RouterOS switches
+modules/snmp/         any switch or router over SNMP v1/v2c/v3 (standard MIBs)
 modules/kubernetes/   Kubernetes clusters
 modules/all/          blank-imports every built-in module
 docs/                 design and user docs
@@ -137,7 +139,7 @@ inside facts as modules mature; the generic map keeps the scaffold flexible.
 | `ssh`       | Linux, RouterOS        | `golang.org/x/crypto/ssh`, key, agent and password auth, known_hosts verification, connection reuse per target |
 | RouterOS API| MikroTik               | RouterOS v7 REST (`/rest/...`) over HTTPS first; SSH CLI (`/export`, `/interface print`) as fallback for v6 |
 | kubeconfig  | Kubernetes             | `client-go` with the target's kubeconfig and context; no exec transport |
-| SNMP, gNMI/NETCONF, NX-API, eAPI | later vendors | Same `Env` pattern, new transport packages |
+| gNMI/NETCONF, NX-API, eAPI | later vendors | Same `Env` pattern, new transport packages |
 
 Exec transports implement:
 

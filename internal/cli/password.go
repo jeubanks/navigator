@@ -11,6 +11,7 @@ import (
 
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/transport"
+	"github.com/jeubanks/navigator/pkg/transport/snmp"
 )
 
 // readPassword shows prompt on w and reads a line from the terminal with
@@ -36,6 +37,36 @@ func (o *options) sudoPrompt(user, addr string) (string, error) {
 	return readPassword(o.stderr, fmt.Sprintf("[sudo] password for %s@%s: ", user, addr))
 }
 
+// secrets resolves non-SSH credential references for a run, prompting on
+// the terminal for "password".
+func (o *options) secrets() *transport.Secrets {
+	return &transport.Secrets{
+		Prompt:  func(label string) (string, error) { return readPassword(o.stderr, label+": ") },
+		Keyring: keyringGet,
+	}
+}
+
+// prepareSNMP resolves every SNMP target's community or v3 passwords
+// before the concurrent run, so prompts come one at a time and do not
+// count against timeouts.
+func prepareSNMP(targets []inventory.Target, s *transport.Secrets) error {
+	for _, t := range targets {
+		if t.Transport != "snmp" {
+			continue
+		}
+		refs, err := snmp.Secrets(t)
+		if err != nil {
+			return err
+		}
+		for _, r := range refs {
+			if _, err := s.Resolve(r.Ref, r.Label); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // askBecomePass makes every SSH target prompt for its sudo password, for
 // --ask-become-pass.
 func askBecomePass(targets []inventory.Target) {
@@ -57,6 +88,7 @@ func askPass(targets []inventory.Target) {
 
 // Keyring access, as variables so tests can avoid the real OS keyring.
 var (
+	keyringGet    = transport.KeyringGet
 	keyringSet    = transport.KeyringSet
 	keyringDelete = transport.KeyringDelete
 )
@@ -64,11 +96,12 @@ var (
 func newKeyringCmd(o *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "keyring",
-		Short: "Store SSH passwords in the OS keyring for keyring:<name> credentials",
-		Long: `Store SSH passwords in the OS keyring (macOS Keychain, Secret Service on
-Linux, Windows Credential Manager) under the service "navigator". A target
-with credentials: keyring:<name> then logs in with that password, so it
-never has to appear in the inventory.`,
+		Short: "Store passwords and SNMP communities in the OS keyring for keyring:<name> credentials",
+		Long: `Store secrets in the OS keyring (macOS Keychain, Secret Service on
+Linux, Windows Credential Manager) under the service "navigator": SSH and
+API passwords, SNMP communities, and SNMPv3 auth and privacy passwords. A
+target with credentials: keyring:<name> then uses that secret, so it never
+has to appear in the inventory.`,
 	}
 	var fromStdin bool
 	set := &cobra.Command{

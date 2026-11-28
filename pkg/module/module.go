@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,6 +29,13 @@ type Info struct {
 	Platforms []string `json:"platforms,omitempty" yaml:"platforms,omitempty"`
 	// DefaultPlatform is assumed for targets that do not set a platform.
 	DefaultPlatform string `json:"default_platform,omitempty" yaml:"default_platform,omitempty"`
+	// Transports lists the target transports the module can use. Empty
+	// means any. A target on another transport is left to other modules.
+	Transports []string `json:"transports,omitempty" yaml:"transports,omitempty"`
+	// AnyPlatform makes the module support targets of any platform of its
+	// kinds that name one of the transports in Transports. Protocol modules such as SNMP
+	// set it, since they read every vendor the same way.
+	AnyPlatform bool `json:"any_platform,omitempty" yaml:"any_platform,omitempty"`
 }
 
 // Supports reports whether the module can run against t.
@@ -42,7 +50,13 @@ func (i Info) Supports(t inventory.Target) bool {
 	if !kindOK {
 		return false
 	}
-	if len(i.Platforms) == 0 {
+	onTransport := slices.Contains(i.Transports, t.Transport)
+	// A target with no transport is left for the module to reject with a
+	// useful message.
+	if len(i.Transports) > 0 && !onTransport && t.Transport != "" {
+		return false
+	}
+	if len(i.Platforms) == 0 || (i.AnyPlatform && onTransport) {
 		return true
 	}
 	p := t.Platform
@@ -116,6 +130,9 @@ func Capabilities(m Module) []string {
 type Env struct {
 	Target inventory.Target
 	Log    *slog.Logger
+	// Secrets resolves credential references for modules that do not use
+	// the exec transport (SNMP). Nil reads the OS keyring and environment.
+	Secrets *transport.Secrets
 
 	dial transport.Dialer
 	once sync.Once
@@ -142,6 +159,12 @@ func (e *Env) Transport(ctx context.Context) (transport.Transport, error) {
 		e.tr, e.err = e.dial(ctx, e.Target)
 	})
 	return e.tr, e.err
+}
+
+// Secret resolves a credential reference (keyring:<name>, env:<VAR> or
+// password); label says what it is for, in prompts and errors.
+func (e *Env) Secret(ref, label string) (string, error) {
+	return e.Secrets.Resolve(ref, label)
 }
 
 // Close releases the transport if one was opened.

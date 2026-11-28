@@ -82,6 +82,34 @@ targets:
     groups: [leaf]
     labels: {site: dc1, role: leaf}
 
+  # Any vendor over SNMP v2c. SNMP targets never take credentials or a
+  # user from defaults: store the community with nav keyring set sw-snmp.
+  - name: sw-access-1
+    kind: switch
+    platform: snmp
+    address: 10.0.0.21
+    credentials: keyring:sw-snmp
+    groups: [access]
+    labels: {site: dc1, role: access}
+
+  # SNMPv3 authPriv (SHA-256 / AES) on a vendor nav has a module for: the
+  # snmp transport sends it to the snmp module instead. The privacy
+  # password is its own reference.
+  - name: sw-dist-1
+    kind: switch
+    platform: ios
+    transport: snmp
+    address: 10.0.0.31
+    credentials: keyring:snmpv3-auth
+    groups: [dist]
+    labels: {site: dc1, role: distribution}
+    vars:
+      snmp_version: 3
+      snmp_user: nav-ro
+      snmp_auth_protocol: sha256
+      snmp_priv_protocol: aes
+      snmp_priv_credentials: keyring:snmpv3-priv
+
   - name: k8s-prod
     kind: cluster
     platform: kubernetes

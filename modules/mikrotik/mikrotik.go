@@ -45,6 +45,8 @@ func (*Module) Info() module.Info {
 		Description: "MikroTik RouterOS facts, health checks and map data via REST API or SSH (read-only)",
 		Kinds:       []inventory.Kind{inventory.KindSwitch},
 		Platforms:   []string{"routeros"},
+		// A RouterOS target on transport snmp is read by the snmp module.
+		Transports: []string{"api", "rest", "ssh"},
 	}
 }
 
