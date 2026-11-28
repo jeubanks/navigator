@@ -7,3 +7,6 @@ fail topology.vlan-mismatch          core   core ether2 ↔ leaf ether2: VLAN 30
 fail topology.vlan-mismatch          core   core sfp1 ↔ leaf sfp1: VLAN 20 tagged on core sfp1 only; VLAN 30 tagged on leaf sfp1 only
 pass topology.one-sided-neighbor            both ends see each other on 2 link(s)
 skip topology.lag-incomplete                no LAGs on the map
+skip topology.host-vlan-mismatch            no link has the host VLAN tagging known on both ends
+skip topology.host-mtu-mismatch             no link has the host MTU (on MAC-table links) known on both ends
+pass topology.duplicate-ip                  no address answers from more than one device

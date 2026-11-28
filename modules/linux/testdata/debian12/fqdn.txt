@@ -1,0 +1,4 @@
+edge-1.lab.example
+127.0.1.1       STREAM edge-1.lab.example
+127.0.1.1       DGRAM  
+127.0.1.1       RAW    

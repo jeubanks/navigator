@@ -30,8 +30,11 @@ type Snapshot struct {
 	// SelfLinks are signs of a layer 2 loop: a device that hears its own
 	// discovery frames on one of its ports, or learns one of its own MACs
 	// there. They are not drawn; topology.loop reports them.
-	SelfLinks []Link   `json:"self_links,omitempty" yaml:"self_links,omitempty"`
-	Warnings  []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	SelfLinks []Link `json:"self_links,omitempty" yaml:"self_links,omitempty"`
+	// AddressConflicts are IP addresses that more than one device claims
+	// or answers ARP for; topology.duplicate-ip reports them.
+	AddressConflicts []AddressConflict `json:"address_conflicts,omitempty" yaml:"address_conflicts,omitempty"`
+	Warnings         []string          `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 
 // Device is one node of the map. Unknown fields are empty.
@@ -146,8 +149,9 @@ func Build(obs []*Observations, opt BuildOptions) *Snapshot {
 	}
 
 	ipOf := map[string]string{}
+	ids := make([]string, len(merged))
 	for i, o := range merged {
-		b.managed(o, sources[i])
+		ids[i] = b.managed(o, sources[i])
 		for _, e := range o.ARP {
 			if m := NormalizeMAC(e.MAC); m != "" && e.IP != "" {
 				ipOf[m] = betterIP(ipOf[m], e.IP)
@@ -181,6 +185,7 @@ func Build(obs []*Observations, opt BuildOptions) *Snapshot {
 		}
 		links = append(links, l)
 	}
+	s.AddressConflicts = addressConflicts(merged, ids, b)
 	links = foldLAGs(links, b)
 	links = dedupe(links)
 	links = b.addSwept(opt.Hosts, links, s.FinishedAt)
@@ -237,7 +242,7 @@ func (b *builder) add(d *Device) *Device {
 	return d
 }
 
-func (b *builder) managed(o *Observations, targets []string) {
+func (b *builder) managed(o *Observations, targets []string) string {
 	d := &Device{
 		ID:   slug(first(o.Device.Name, o.Source)),
 		Name: first(o.Device.Name, o.Source), Role: o.Device.Role, Vendor: o.Device.Vendor, Model: o.Device.Model,
@@ -271,6 +276,7 @@ func (b *builder) managed(o *Observations, targets []string) {
 			b.byName[n] = d.ID
 		}
 	}
+	return d.ID
 }
 
 // neighbor records a discovery neighbour that no target read as an

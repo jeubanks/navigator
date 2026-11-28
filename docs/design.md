@@ -425,6 +425,31 @@ the `frrvty`/`bird` group. Checks: `linux.load`,
 `linux.services` (warn on failed units), and `linux.bgp`, `linux.ospf`
 and `linux.bonds` from `pkg/netcheck` (see the MikroTik module).
 
+Network misconfiguration checks (`modules/linux/netcheck.go`), all
+read-only; thresholds come from vars, so an access profile can set them
+for every Linux host:
+
+| Check | Fails / warns when | Vars |
+|-------|--------------------|------|
+| `linux.default-route` | fail: the gateway is outside every subnet on its interface (and the route is not `onlink`), is the host's own address, sits on a down interface, or its neighbour entry is FAILED/INCOMPLETE. warn: no IPv4 default route, two defaults share the lowest metric, the gateway answers neither ping nor ARP | `net_require_default_route` (true), `net_probe_gateway` (true: two pings per gateway, then the neighbour table again) |
+| `linux.addresses` | fail: one address on two interfaces. warn: subnets on different interfaces overlap. Per VRF; /32 and /128 never overlap | |
+| `linux.links` | fail: an interface with addresses is up with no carrier. warn: addresses on an admin-down interface, a bridge port with no link, half duplex, a NIC (or bond member) below the minimum speed. Spare NICs nothing uses are not judged; bond members' link state is `linux.bonds` | `net_min_speed_mbps` (1000, 0 off) |
+| `linux.mtu` | fail: a VLAN (any stacked link) above its parent's MTU, a bridge above its smallest port. warn: bond member differs from the bond, bridge ports differ, an addressed interface differs from the expected MTU | `net_expected_mtu` (0 off) |
+| `linux.if-errors` | warn: errors over the threshold of packets (CRC counts shown), errors or carrier errors rising between two counter reads, collisions; drops only when a drop threshold is set (Linux counts frames for unknown protocols as drops) | `if_error_warn_pct` (0.1), `if_drop_warn_pct` (0 off), `net_counter_sample_s` (2, 0 off, at most 30) |
+| `linux.dns` | fail: no nameserver, a systemd-resolved stub with no upstreams, every resolver silent, `net_dns_test_name` not resolving. warn: some resolvers silent or answering SERVFAIL/REFUSED, more than three nameservers, a `.local` search domain (mDNS), duplicate or more than six search domains, both `domain` and `search` lines | `net_dns_probe` (true), `net_dns_test_name` |
+| `linux.hostname` | fail: the FQDN resolves to an address the host does not have. warn: it resolves only to loopback (Debian's 127.0.1.1), or not at all | |
+| `linux.rp-filter` | warn: addresses in different subnets on two or more interfaces, strict `rp_filter` (1) on one, and no policy routing rules | |
+| `linux.ip-forwarding` | warn: forwarding on with nothing to explain it (FRR/BIRD, container, VM or overlay networks, WireGuard), or differing from `net_expect_forwarding` | `net_expect_forwarding` |
+| `linux.nm-drift` | warn (NetworkManager hosts only): an Ethernet, bond, VLAN or bridge device "connected (externally)", that is configured by hand and lost on reboot, or stuck connecting | |
+
+`net_ignore_interfaces` (names or shell patterns) leaves interfaces out of
+all of them. The DNS probe needs neither dig nor nslookup: bash sends one
+SOA query (`.`, or `net_dns_test_name`) over `/dev/udp` and reads the
+reply's flags. Checks that join a server with its switch port and the
+cross-device duplicate address check run on the saved map
+(`topology.host-vlan-mismatch`, `topology.host-mtu-mismatch`,
+`topology.duplicate-ip`; see docs/network-discovery.md).
+
 Tests replay recorded output through the in-process SSH server
 (`pkg/transport/sshtest`): `modules/linux/testdata/rocky10` was recorded from
 a Rocky Linux 10 VM, and `debian12` describes a Debian host with an LACP

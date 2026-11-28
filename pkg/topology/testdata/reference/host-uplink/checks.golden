@@ -1,0 +1,12 @@
+pass topology.loop                          no device hears itself and the links form no loop
+skip topology.native-vlan-mismatch          no link has the native VLAN known on both ends
+skip topology.speed-mismatch                no link has the speed known on both ends
+skip topology.duplex-mismatch               no link has the duplex known on both ends
+fail topology.mtu-mismatch           sw1    MTU mismatch: sw1 ether2 has MTU 1500, db-1 eno1 has MTU 9000
+skip topology.vlan-mismatch                 no link has the tagged VLAN list known on both ends
+pass topology.one-sided-neighbor            both ends see each other on 1 link(s)
+pass topology.lag-incomplete                1 LAG(s) complete
+fail topology.host-vlan-mismatch     db-1   db-1 eno1 tags VLAN 20,30: VLAN 30 not tagged on sw1 ether2
+warn topology.host-vlan-mismatch     app-1  app-1 eth0 tags VLAN 10: VLAN 10 is the native (untagged) VLAN of sw1 ether5, but app-1 eth0 expects it tagged (link inferred from the switch MAC table)
+warn topology.host-mtu-mismatch      app-1  app-1 eth0 has MTU 9000, above the L2 MTU 1592 of sw1 ether5: large frames are dropped (link inferred from the switch MAC table)
+warn topology.duplicate-ip           app-1  10.0.0.50 is claimed by app-1 (02:00:00:00:0a:01) and an unknown device (02:00:00:00:99:99) (duplicate address, stale ARP after a move, or proxy ARP)

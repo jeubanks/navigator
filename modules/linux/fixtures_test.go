@@ -68,6 +68,20 @@ var fixtureFiles = map[string]string{
 	CmdNeigh:           "neigh",
 	CmdBridgeFDB:       "bridge-fdb",
 	CmdLLDP:            "lldp",
+	CmdNetSysctl:       "net-sysctl",
+	CmdRules4:          "ip-rules4",
+	CmdFQDN:            "fqdn",
+	CmdNMDevices:       "nm-devices",
+
+	netCounterSample(defaultCounterSampleS): "net-counters",
+}
+
+// fixturePrefixes answer the commands nav builds from what it read
+// (gateway and resolver addresses), by prefix.
+var fixturePrefixes = map[string]string{
+	"for g in ":                 "gateway-probe",
+	"bash -c 'q(){":             "dns-probe",
+	"timeout 5 getent ahosts '": "dns-name",
 }
 
 // fixtureSudoPassword is the sudo password fixture hosts accept.
@@ -103,6 +117,11 @@ func hostHandler(t testing.TB, dir string) sshtest.Handler {
 			cmd, suffix = strings.TrimPrefix(script, "exec </dev/null; "), ".sudo"
 		}
 		name, ok := fixtureFiles[cmd]
+		for p, n := range fixturePrefixes {
+			if !ok && strings.HasPrefix(cmd, p) {
+				name, ok = n, true
+			}
+		}
 		if !ok {
 			t.Errorf("command without a fixture entry: %q", cmd)
 			return 127

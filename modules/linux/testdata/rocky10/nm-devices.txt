@@ -1,0 +1,2 @@
+ens18:ethernet:connected:ens18
+lo:loopback:connected (externally):lo

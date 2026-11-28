@@ -1,0 +1,11 @@
+/proc/sys/net/ipv4/ip_forward:1
+/proc/sys/net/ipv6/conf/all/forwarding:0
+/proc/sys/net/ipv4/conf/all/rp_filter:1
+/proc/sys/net/ipv4/conf/bond0/rp_filter:1
+/proc/sys/net/ipv4/conf/bond0.100/rp_filter:1
+/proc/sys/net/ipv4/conf/bond0.200/rp_filter:1
+/proc/sys/net/ipv4/conf/br0/rp_filter:1
+/proc/sys/net/ipv4/conf/default/rp_filter:1
+/proc/sys/net/ipv4/conf/eno1/rp_filter:1
+/proc/sys/net/ipv4/conf/eno2/rp_filter:1
+/proc/sys/net/ipv4/conf/lo/rp_filter:0

@@ -61,6 +61,8 @@ func Check(s *Snapshot, opt CheckOptions) []Finding {
 	out = append(out, c.linkChecks()...)
 	out = append(out, c.oneSided()...)
 	out = append(out, c.lags()...)
+	out = append(out, c.hostUplinks()...)
+	out = append(out, c.duplicateIPs()...)
 	if opt.Previous != nil {
 		out = append(out, c.newDevices(opt.Previous)...)
 	}
@@ -411,20 +413,20 @@ func (c *checker) linkChecks() []Finding {
 					end(c.label(p.aDev), p.a.Name), sp.show(p.a), end(c.label(p.bDev), p.b.Name), sp.show(p.b)),
 				Details: map[string]any{"a": end(c.label(p.aDev), p.a.Name), "b": end(c.label(p.bDev), p.b.Name), "a_value": sp.show(p.a), "b_value": sp.show(p.b)}})
 		}
-		out = append(out, summarize(sp.id, bad, compared, "", sp.what)...)
+		out = append(out, summarize(sp.id, bad, compared, sp.what)...)
 	}
 	out = append(out, c.vlanMismatch(vlanPairs)...)
 	return out
 }
 
-func summarize(id string, bad []Finding, compared int, root, what string) []Finding {
+func summarize(id string, bad []Finding, compared int, what string) []Finding {
 	if len(bad) > 0 {
 		return bad
 	}
 	if compared == 0 {
-		return []Finding{{ID: id, Status: statusSkip, Device: root, Message: fmt.Sprintf("no link has the %s known on both ends", what)}}
+		return []Finding{{ID: id, Status: statusSkip, Message: fmt.Sprintf("no link has the %s known on both ends", what)}}
 	}
-	return []Finding{{ID: id, Status: statusPass, Device: root, Message: fmt.Sprintf("%s agrees on %d link(s)", what, compared)}}
+	return []Finding{{ID: id, Status: statusPass, Message: fmt.Sprintf("%s agrees on %d link(s)", what, compared)}}
 }
 
 // vlanMismatch reports VLANs tagged on one end of a link and not on the
@@ -469,7 +471,7 @@ func (c *checker) vlanMismatch(pairs []portPair) []Finding {
 			Message: c.pairName(p) + ": " + strings.Join(parts, "; "),
 			Details: map[string]any{"a": end(c.label(p.aDev), p.a.Name), "b": end(c.label(p.bDev), p.b.Name), "a_tagged": at, "b_tagged": bt}})
 	}
-	return summarize(CheckVLAN, bad, compared, "", "tagged VLAN list")
+	return summarize(CheckVLAN, bad, compared, "tagged VLAN list")
 }
 
 func missing(a, b []int) []int {

@@ -765,6 +765,9 @@ they show up in `nav check`, reports and the TUI with no special case.
 | `topology.one-sided-neighbor` | (warn) A managed device sees a managed neighbour that does not see it back |
 | `topology.lag-incomplete` | (warn) Some LAG members are down or land on different peers |
 | `topology.new-device` | (warn, opt in) A device appeared since the previous snapshot |
+| `topology.host-vlan-mismatch` | A managed server tags a VLAN (a VLAN interface on the NIC, its bond or bridge) that its switch port does not carry tagged, or carries as the port's native VLAN (warn when the link is inferred from the MAC table) |
+| `topology.host-mtu-mismatch` | (warn) A server's MTU is above the L2 MTU (else MTU) of the switch port the MAC table places it on |
+| `topology.duplicate-ip` | (warn) An address is configured on one device and answers ARP from another's MAC, or ARP tables disagree on its MAC |
 | `mikrotik.discovery-on-wan` | (warn) Neighbour discovery is enabled on a WAN interface list (built as a module check) |
 
 A value that is not known on both ends is never reported as a mismatch.
@@ -805,6 +808,24 @@ How they work today (`pkg/topology/check.go`):
   devices.
 - `topology.new-device` runs with `nav map check --new-devices` and compares
   with the previous saved snapshot (matched by ID or any MAC).
+- `topology.host-vlan-mismatch` and `topology.host-mtu-mismatch` join a
+  managed Linux server (role host) with the managed switch or router port
+  it plugs into: by LLDP (`confirmed`/`reported`, failing) or, for a server
+  without lldpd, by the switch FDB placing the server's MAC alone on an
+  edge port (`inferred`, warning only, since an unmanaged switch may sit
+  between). The VLANs the server tags are its VLAN interfaces on that NIC,
+  on the bond the NIC belongs to, or on the bridge it is a port of; the
+  switch must list the port as tagged for each. MTU is judged here only on
+  inferred links, against the port's L2 MTU when known, since
+  `topology.mtu-mismatch` already covers the discovery links.
+- `topology.duplicate-ip` reads every observation's own addresses and ARP
+  table (`address_conflicts` in the snapshot). An address needs ARP
+  evidence to conflict: two devices that merely both have it configured
+  (Docker's 172.17.0.1, a default 192.168.88.1 on separate networks) are
+  not judged. Container, VM NAT and overlay interfaces (docker0,
+  br-<12 hex>, cni*, virbr*, veth*...) and VRRP/HSRP virtual MACs are left
+  out. A stale ARP entry after an address moved, or proxy ARP, also shows
+  as a conflict, so it warns.
 - `nav check` adds the checks from the network's latest snapshot
   (`--network`, default `default`; `--no-topology` or `-m` leave them
   out). With a target selection only results about the selected targets

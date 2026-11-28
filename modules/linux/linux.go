@@ -111,7 +111,9 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		return cmd
 	}
 	units := parseUnits(r.get(CmdUnits))
-	r.prefetch(append(append([]string{CmdDf, CmdDfInodes, CmdMounts, CmdServices, CmdBonding}, coreCommands...), routingCommands(units, wrap)...)...)
+	pre := append([]string{CmdDf, CmdDfInodes, CmdMounts, CmdServices, CmdBonding}, coreCommands...)
+	pre = append(pre, routingCommands(units, wrap)...)
+	r.prefetch(append(pre, networkCommands(env.Target.Vars, units)...)...)
 	s, err := gather(r)
 	if err != nil {
 		return nil, err
@@ -122,7 +124,7 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	if out, err := r.ok(CmdBonding); err == nil {
 		lags = parseProcBonding(out)
 	}
-	return []module.CheckResult{
+	res := []module.CheckResult{
 		checkLoad(s, floatVar(vars, "load_warn_per_cpu", defaultLoadWarnPerCPU)),
 		checkMemory(s, floatVar(vars, "mem_warn_pct", defaultMemWarnPct), floatVar(vars, "mem_fail_pct", defaultMemFailPct)),
 		checkFilesystems(r, floatVar(vars, "fs_warn_pct", defaultFSWarnPct), floatVar(vars, "fs_fail_pct", defaultFSFailPct)),
@@ -130,7 +132,8 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		netcheck.BGP("linux.bgp", rt.BGP),
 		netcheck.OSPF("linux.ospf", rt.OSPF),
 		netcheck.LAGs("linux.bonds", lags),
-	}, nil
+	}
+	return append(res, networkChecks(r, vars, units)...), nil
 }
 
 // checkFilesystems fails when a filesystem is nearly out of space or inodes,

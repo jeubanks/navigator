@@ -261,17 +261,19 @@ func bondMembers(links []ipLink, bond string) []map[string]any {
 // --- Routes ---
 
 type ipRoute struct {
-	Dst      string `json:"dst"`
-	Gateway  string `json:"gateway"`
-	Dev      string `json:"dev"`
-	Protocol string `json:"protocol"`
-	Scope    string `json:"scope"`
-	Prefsrc  string `json:"prefsrc"`
-	Metric   *int   `json:"metric"`
-	Type     string `json:"type"`
+	Dst      string   `json:"dst"`
+	Gateway  string   `json:"gateway"`
+	Dev      string   `json:"dev"`
+	Protocol string   `json:"protocol"`
+	Scope    string   `json:"scope"`
+	Prefsrc  string   `json:"prefsrc"`
+	Metric   *int     `json:"metric"`
+	Type     string   `json:"type"`
+	Flags    []string `json:"flags"`
 	Nexthops []struct {
-		Gateway string `json:"gateway"`
-		Dev     string `json:"dev"`
+		Gateway string   `json:"gateway"`
+		Dev     string   `json:"dev"`
+		Flags   []string `json:"flags"`
 	} `json:"nexthops"`
 }
 

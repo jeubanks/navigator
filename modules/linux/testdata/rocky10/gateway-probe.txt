@@ -1,0 +1,2 @@
+ping 10.0.10.1 0
+[{"dst":"10.0.10.1","dev":"ens18","lladdr":"02:00:5e:00:10:01","state":["DELAY"]},{"dst":"10.0.10.76","dev":"ens18","lladdr":"02:00:5e:00:10:4c","state":["DELAY"]},{"dst":"fe80::1","dev":"ens18","lladdr":"02:00:5e:00:10:01","router":null,"state":["STALE"]}]

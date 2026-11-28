@@ -7,3 +7,6 @@ skip topology.mtu-mismatch                  no link has the MTU known on both en
 skip topology.vlan-mismatch                 no link has the tagged VLAN list known on both ends
 skip topology.one-sided-neighbor            no discovery link has both ends read
 skip topology.lag-incomplete                no LAGs on the map
+skip topology.host-vlan-mismatch            no link has the host VLAN tagging known on both ends
+skip topology.host-mtu-mismatch             no link has the host MTU (on MAC-table links) known on both ends
+pass topology.duplicate-ip                  no address answers from more than one device

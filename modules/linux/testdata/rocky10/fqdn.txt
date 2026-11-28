@@ -1,0 +1,10 @@
+navdev
+fe80::5054:ff:fe12:3456%2 STREAM navdev
+fe80::5054:ff:fe12:3456%2 DGRAM  
+fe80::5054:ff:fe12:3456%2 RAW    
+2001:db8:0:10:5054:ff:fe12:3456 STREAM 
+2001:db8:0:10:5054:ff:fe12:3456 DGRAM  
+2001:db8:0:10:5054:ff:fe12:3456 RAW    
+10.0.10.87      STREAM 
+10.0.10.87      DGRAM  
+10.0.10.87      RAW    

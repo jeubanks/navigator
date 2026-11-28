@@ -135,6 +135,16 @@ defaults:
 #       mem_fail_pct: 5
 #       fs_warn_pct: 85              # filesystem used
 #       fs_fail_pct: 95
+#       net_require_default_route: true   # warn when there is no IPv4 default route
+#       net_probe_gateway: true      # ping each default gateway twice
+#       net_dns_probe: true          # send one DNS query to each resolver
+#       net_dns_test_name: intranet.example.com   # a name that must resolve
+#       net_min_speed_mbps: 1000     # warn on NICs linked slower; 0 off
+#       net_expected_mtu: 9000       # warn when an interface with addresses differs; 0 off
+#       net_counter_sample_s: 2      # seconds between two counter reads; 0 off
+#       if_drop_warn_pct: 0          # drops per packet; 0 off (if_error_warn_pct below applies too)
+#       net_expect_forwarding: false # unset: warn when forwarding is on and nothing explains it
+#       net_ignore_interfaces: [eno2, "wl*"]   # left out of the network checks
 #       # RouterOS (transport api is the v7 REST API)
 #       rest_scheme: https           # https or http
 #       tls_fingerprint: <sha256 hex of the certificate>

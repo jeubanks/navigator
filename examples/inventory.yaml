@@ -62,6 +62,19 @@ access:
       # "sudo -n" (needs passwordless sudo for firewall-cmd/ufw/nft, ss
       # and lldpctl).
       sudo: true
+      # Network check thresholds and probes (defaults shown). Set them here
+      # for every Linux host, or on one target.
+      # net_require_default_route: true   # warn when there is no IPv4 default route
+      # net_probe_gateway: true      # ping each default gateway twice
+      # net_dns_probe: true          # send one DNS query to each resolver
+      # net_dns_test_name: ""        # a name that must resolve, e.g. intranet.example.com
+      # net_min_speed_mbps: 1000     # warn on NICs linked slower; 0 turns it off
+      # net_expected_mtu: 0          # warn when an interface with addresses differs; 0 off
+      # net_counter_sample_s: 2      # seconds between two counter reads; 0 off
+      # if_error_warn_pct: 0.1       # errors per packet
+      # if_drop_warn_pct: 0          # drops per packet; 0 off (Linux counts unknown protocols as drops)
+      # net_expect_forwarding: false # unset: warn when forwarding is on and nothing explains it
+      # net_ignore_interfaces: [eno2, "wl*"]   # left out of the network checks
 
   # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
   # SSH password login for a user once that user has a key, unless

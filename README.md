@@ -16,7 +16,13 @@ password auth (prompted, or from the OS keyring), known_hosts verification
 and connection reuse; the Linux module over local or SSH, collecting OS,
 CPU, packages, services, block devices, filesystems, users and network
 configuration (interfaces, bonds, VLANs, bridges, routes, DNS, firewall,
-listening ports) and checking load, memory, filesystems and failed services;
+listening ports) and checking load, memory, filesystems and failed services,
+plus network misconfiguration: default route and gateway reachability,
+duplicate and overlapping addresses, link state, speed and duplex, MTU
+across VLANs, bonds and bridges, error counters (sampled twice to see
+whether they rise), DNS resolvers and search domains, the FQDN resolving to
+the host, strict rp_filter on multi-homed hosts, unexpected IP forwarding
+and interfaces configured outside NetworkManager;
 table, JSON and YAML output. The MikroTik module reads RouterOS read-only over
 the v7 REST API or SSH (v6 and v7): identity, resources, interfaces, bridges
 and VLANs, addresses, routes, MNDP/LLDP/CDP neighbours, the bridge host table
@@ -33,7 +39,10 @@ confirmed, reported, inferred or assumed. It draws a text tree, a links
 table, JSON/YAML, Graphviz DOT, Mermaid or CSV, and can save snapshots.
 `nav map check` (and `nav check`, from the latest snapshot) looks across
 links for loops spanning tree does not block, native VLAN, tagged VLAN,
-speed, duplex and MTU mismatches, one-sided neighbours and incomplete LAGs.
+speed, duplex and MTU mismatches, one-sided neighbours and incomplete LAGs,
+and joins each Linux server with its switch port (VLANs the server tags
+but the port does not carry, MTU above the port's) and every ARP table
+(one address answering from two MACs).
 `nav discover` maps the inventory, follows neighbours within a scope, saves
 the map and proposes new RouterOS, Linux and SNMP targets (`--write` adds
 them). With `--range` (or no inventory at all) it first sweeps address
