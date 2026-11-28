@@ -40,7 +40,7 @@ func (m *Model) loadBaselines() {
 		return
 	}
 	m.baselines, m.baselinesErr = m.cfg.Drift.Baselines()
-	m.baseCursor = clamp(m.baseCursor, 0, len(m.baselines)-1)
+	m.baseCursor = clamp(m.baseCursor, len(m.baselines)-1)
 }
 
 // driftListHeight is the lines the baseline list takes above the report.
@@ -51,10 +51,10 @@ func (m Model) driftListHeight() int {
 func (m Model) driftKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch k := msg.String(); k {
 	case "up", "k":
-		m.baseCursor = clamp(m.baseCursor-1, 0, len(m.baselines)-1)
+		m.baseCursor = clamp(m.baseCursor-1, len(m.baselines)-1)
 		return m, nil
 	case "down", "j":
-		m.baseCursor = clamp(m.baseCursor+1, 0, len(m.baselines)-1)
+		m.baseCursor = clamp(m.baseCursor+1, len(m.baselines)-1)
 		return m, nil
 	case "u":
 		m.loadBaselines()
@@ -131,7 +131,7 @@ func (m Model) driftPane() string {
 		}
 		lines := table([]string{"baseline", "created", "targets", "note"}, rows, m.width)
 		b.WriteString(styleHead.Render(lines[0]) + "\n")
-		top := clamp(m.baseCursor-driftListRows+1, 0, max(0, len(rows)-driftListRows))
+		top := clamp(m.baseCursor-driftListRows+1, max(0, len(rows)-driftListRows))
 		for i := top; i < min(len(rows), top+driftListRows); i++ {
 			l := lines[i+1]
 			if i == m.baseCursor {

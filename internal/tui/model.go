@@ -443,7 +443,7 @@ func (m Model) listKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) moveCursor(d int) {
-	m.cursor = clamp(m.cursor+d, 0, len(m.visible)-1)
+	m.cursor = clamp(m.cursor+d, len(m.visible)-1)
 	m.refresh()
 }
 
@@ -469,7 +469,7 @@ func (m Model) checksKey(k string) (tea.Model, tea.Cmd) {
 		m.checkScope = !m.checkScope
 		m.checkCursor = 0
 	}
-	m.checkCursor = clamp(m.checkCursor, 0, len(m.checkRows())-1)
+	m.checkCursor = clamp(m.checkCursor, len(m.checkRows())-1)
 	return m, nil
 }
 
@@ -754,11 +754,12 @@ func (m *Model) loadSnapshot() {
 	m.refresh()
 }
 
-func clamp(v, lo, hi int) int {
-	if hi < lo {
-		return lo
+// clamp keeps an index v within 0..hi (0 when hi < 0).
+func clamp(v, hi int) int {
+	if hi < 0 {
+		return 0
 	}
-	return max(lo, min(v, hi))
+	return max(0, min(v, hi))
 }
 
 func dash(s string) string {
