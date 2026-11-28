@@ -60,7 +60,8 @@ access:
     vars:
       # Read firewall rules, socket owners and (for nav map) lldpctl with
       # "sudo -n" (needs passwordless sudo for firewall-cmd/ufw/nft, ss
-      # and lldpctl).
+      # and lldpctl). The container module also uses it for rootful Podman,
+      # and for Docker when the login user is not in the docker group.
       sudo: true
       # Network check thresholds and probes (defaults shown). Set them here
       # for every Linux host, or on one target.
@@ -75,6 +76,18 @@ access:
       # if_drop_warn_pct: 0          # drops per packet; 0 off (Linux counts unknown protocols as drops)
       # net_expect_forwarding: false # unset: warn when forwarding is on and nothing explains it
       # net_ignore_interfaces: [eno2, "wl*"]   # left out of the network checks
+      # Container checks (module container: Docker and Podman; defaults shown).
+      # container_runtimes: [docker, podman, podman-rootless]   # default: every runtime found
+      # container_socket_forward: true   # read the engine API over SSH unix-socket forwarding; false: CLI only
+      # container_redact_env: true   # keep env var names only, hide secret-looking label values
+      # container_workers: 4         # inspect requests at once
+      # container_ignore: ["k8s_POD_*"]   # container name patterns to leave out
+      # container_restart_warn: 5    # restarts since created; 0 off
+      # container_expose_allow: ["80/tcp", 443]   # ports expected on all addresses
+      # container_image_max_age_days: 180   # 0 off
+      # container_require_memory_limit: false   # warn on running containers with no memory limit
+      # container_cpu_overcommit: 2.0   # warn when CPU limits add up to more than this × host CPUs
+      # container_log_max_mb: 1024   # warn on larger log files; 0 off
 
   # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
   # SSH password login for a user once that user has a key, unless

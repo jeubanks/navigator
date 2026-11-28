@@ -59,6 +59,18 @@ own inventory, saved maps, saved runs and baselines (`nav project`,
 config, facts, check results and maps, and `nav diff` shows what drifted
 since, against the targets now, the latest saved runs or another baseline,
 with exit code 2 on drift for CI; the TUI's Drift view does the same.
+The container module reads Docker and Podman (rootful and rootless) on
+Linux hosts without installing anything: the engine API over the SSH
+connection's unix-socket forwarding (GET requests to a fixed list of
+paths only), or the runtime's CLI, through sudo when allowed. It collects
+containers, networks and images (env var values redacted) and checks
+runtimes that are installed but down, crashed or restart-looping
+containers, OOM kills, health checks, ports published on all addresses
+(and where Docker's rules let them past firewalld or ufw), privileged
+containers and socket mounts, stale or old images, limits, container
+subnets that overlap the host's routes, IPv4 forwarding, storage and
+unbounded logs. See [docs/remote-collector.md](docs/remote-collector.md)
+for the plan for deeper reads.
 Kubernetes is a registered stub. Apply and reports come later.
 
 ## Quick start

@@ -34,10 +34,18 @@ type sshFixture struct {
 
 func newSSHFixture(t *testing.T, h sshtest.Handler) *sshFixture {
 	t.Helper()
+	return newSSHFixtureWith(t, h, sshtest.Options{})
+}
+
+// newSSHFixtureWith is newSSHFixture with server options; the fixture's
+// key is added to o.AuthorizedKeys.
+func newSSHFixtureWith(t *testing.T, h sshtest.Handler, o sshtest.Options) *sshFixture {
+	t.Helper()
 	t.Setenv("SSH_AUTH_SOCK", "")
 	dir := t.TempDir()
 	key := sshtest.NewKey(t)
-	srv := sshtest.NewServer(t, h, key.Signer.PublicKey())
+	o.AuthorizedKeys = append(o.AuthorizedKeys, key.Signer.PublicKey())
+	srv := sshtest.NewServerWithOptions(t, h, o)
 	f := &sshFixture{
 		srv:     srv,
 		key:     key,

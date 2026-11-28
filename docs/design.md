@@ -52,6 +52,8 @@ pkg/netcheck/         BGP, OSPF and bond checks over that model, shared by modul
 modules/linux/        Linux host diagnostics
 modules/mikrotik/     MikroTik RouterOS switches
 modules/snmp/         any switch or router over SNMP v1/v2c/v3 (standard MIBs)
+modules/container/    Docker and Podman containers on Linux hosts
+pkg/container/        vendor-neutral container model, GET-only engine API client, CLI readers
 modules/kubernetes/   Kubernetes clusters
 modules/all/          blank-imports every built-in module
 docs/                 design and user docs
@@ -175,6 +177,11 @@ the engine.
   `keyboard-interactive` methods (PAM setups often allow only the latter);
   keyboard-interactive answers only echo-off questions, and only once, so a
   password is never sent in reply to a visible prompt or an OTP request.
+- **Unix sockets:** `DialUnix` (`transport.UnixDialer`) forwards a stream
+  to a unix socket on the target over the pooled connection with OpenSSH's
+  `direct-streamlocal@openssh.com`, as the login user. The container module
+  reads Docker and Podman this way. sshd refuses it when
+  `AllowStreamLocalForwarding` or `DisableForwarding` says no.
 - **Timeouts:** `connect_timeout` (default 10s) bounds TCP connect plus
   handshake, and the engine's per-target context bounds everything. When a
   context ends mid-command the session is sent `SIGKILL` and closed.
@@ -689,4 +696,4 @@ on drift. The same comparison will power plan output.
 | 13 | Plan/apply with backup, rollback and audit log | planned |
 | 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view, per-site SSH known_hosts (`nav known-hosts`). Not yet: reports |
 | 15 | goreleaser, completions, docs | planned |
-| 16 | Container analysis: runtime APIs over SSH, the push-and-run collector, container checks; see [remote-collector.md](remote-collector.md) | designed |
+| 16 | Container analysis: runtime APIs over SSH, the push-and-run collector, container checks; see [remote-collector.md](remote-collector.md) | in progress: C1 done (`modules/container`: Docker and Podman over forwarded sockets or the CLI, 13 checks). Next: the collector (C2) |

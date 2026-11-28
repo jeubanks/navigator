@@ -3,6 +3,7 @@ package all
 
 import (
 	// Built-in modules register themselves in init.
+	_ "github.com/jeubanks/navigator/modules/container"
 	_ "github.com/jeubanks/navigator/modules/kubernetes"
 	_ "github.com/jeubanks/navigator/modules/linux"
 	_ "github.com/jeubanks/navigator/modules/mikrotik"

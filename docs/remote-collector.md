@@ -1,6 +1,7 @@
 # Container analysis and the remote collector
 
-Status: design, not implemented. Nothing here changes how nav works today.
+Status: phase C1 (containers without push) is built; see
+[What C1 built](#what-c1-built). The collector (C2 onwards) is design only.
 
 Navigator stays agentless. SSH plus the commands a stock Linux host ships
 remains the default way to read a host, and nothing is ever installed on a
@@ -516,15 +517,8 @@ defaults:
     # download: false      # fetch missing builds from GitHub releases during a run
     # redact_env: true     # keep container env var names, drop their values
 
-  containers:
-    # runtimes: [docker, podman, containerd, crio]   # default: all found
-    # sockets: {docker: /var/run/docker.sock}        # override socket paths
-    # socket_forward: true                           # use SSH unix-socket forwarding
-    # image_max_age_days: 180
-    # restart_warn: 5                                # restarts since start, or between runs
-    # expose_allow: ["80/tcp", "443/tcp"]            # published ports that are expected
-    # log_max_mb: 1024                               # json-file logs larger than this warn
-    # ignore: ["k8s_POD_*"]                          # container name patterns to leave out
+  # Container settings are target vars (see "What C1 built"), so an
+  # access profile sets them for every host of a type.
 
 access:
   linux-servers:
@@ -759,6 +753,89 @@ DaemonSet; that would be an install.
   several MB to nav; `crictl` over SSH covers it until the collector
   speaks CRI.
 
+## What C1 built
+
+`modules/container` (module `container`, kind `host`, platform `linux`) and
+`pkg/container`, tested against fixtures recorded from navdev (Rocky 10.3
+with Docker 29.10 and Podman 6.1, rootful and rootless) and run live from
+a Mac.
+
+- **Finding runtimes.** One probe command reports the login UID, which of
+  `docker` and `podman` exist, which sockets exist and whether the user may
+  open them (`[ -r ] && [ -w ]`, since OpenSSH's refusal to forward says
+  only "open failed"), and the state of `docker.service`, `podman.socket`,
+  `firewalld` and `ufw`. Candidates are `docker`, `podman` (rootful) and
+  `podman-rootless` (the login user's).
+- **Reading.** Socket first over `transport.UnixDialer` (SSH
+  `direct-streamlocal@openssh.com`, or a local socket when nav runs on
+  Linux), with the GET-only client and its path allow-list
+  (`/_ping`, `/version`, `/info`, `/containers/json`,
+  `/containers/{id}/json`, `/networks`, `/images/json`). Otherwise the CLI:
+  `version`, `info`, then `inspect` of every container, network and image
+  in one command each. Rootful Podman, and Docker when the user is not in
+  the `docker` group, go through sudo when `vars.sudo` or
+  `become_credentials` allow it. Both paths fill the same model.
+- **Never start anything.** If `docker.service` is not active, nav does
+  not touch `docker.sock`, because connecting to a socket-activated
+  `docker.socket` would start the daemon. The runtime is reported down.
+- **Redaction.** Env var values are dropped and secret-looking label
+  values replaced unless `container_redact_env: false`.
+- **Facts** are keyed by runtime: `container:containers.docker[web].state`,
+  `runtimes`, `networks`, `images`, and `unavailable` with reasons.
+  `restart_count`, `started_at` and `finished_at` are volatile for
+  `nav diff`.
+- **Checks:** `container.runtime` (installed but down, or not readable),
+  `container.state`, `container.restart-loop`, `container.oom`,
+  `container.health`, `container.exposure`, `container.privileges`,
+  `container.image-age` (also a container running an older image than
+  its tag now names), `container.limits`, `container.subnets` (container
+  networks against the host's routes and against other rootful
+  runtimes), `container.forwarding` (IPv4 forwarding off for a rootful
+  runtime), `container.disk` (data root fill and unused images) and
+  `container.logs` (Docker `json-file` with no `max-size`, and log files
+  over `container_log_max_mb`).
+
+Vars, all optional, set on a target or an access profile:
+
+| Var | Default | Meaning |
+|-----|---------|---------|
+| `container_runtimes` | all found | `docker`, `podman`, `podman-rootless` |
+| `container_socket_forward` | true | false reads through the CLI only |
+| `container_redact_env` | true | keep env var names only |
+| `container_workers` | 4 | inspect requests at once |
+| `container_ignore` | none | container name patterns to leave out |
+| `container_restart_warn` | 5 | restart count that warns; 0 off |
+| `container_expose_allow` | none | ports (`8080` or `8080/tcp`) expected on all addresses |
+| `container_image_max_age_days` | 180 | 0 off |
+| `container_require_memory_limit` | false | warn on running containers with no memory limit |
+| `container_cpu_overcommit` | 2.0 | warn when CPU limits sum above this times the host's CPUs |
+| `container_log_max_mb` | 1024 | 0 off |
+| `fs_warn_pct`, `fs_fail_pct` | 85, 95 | shared with the Linux module |
+
+Changes from the design above, from what navdev showed:
+
+- `container.exposure` warns rather than fails. A port on all addresses is
+  often intended; the message says when a rootful runtime's own firewall
+  rules let it past an active firewalld or ufw. Rootless ports (pasta,
+  slirp4netns) are ordinary listeners the host firewall does filter, so
+  they get no such note.
+- `container.privileges` is its own check (privileged, host network,
+  risky capabilities, a runtime socket or `/` mounted read-write).
+- Missing memory limits warn only with `container_require_memory_limit`.
+- Rootless networks are not compared with rootful ones: they live in the
+  user's own namespace (navdev's rootful and rootless Podman both use
+  `10.88.0.0/16` without conflict).
+- `/system/df` is left out: it can take minutes on a busy host. Unused
+  image sizes come from the image list instead.
+- Not in C1: `crictl` for containerd and CRI-O, restart counts compared
+  between saved runs, `memory.events` OOM counts, container MTU and DNS
+  (those need namespace data: C2).
+- navdev's Docker install hit two real faults on Rocky 10 that the checks
+  now cover: Docker 29 on its iptables default with firewalld 2.x and no
+  `iptables` (the daemon fails: `container.runtime`), then the nftables
+  backend with `net.ipv4.ip_forward` off (the daemon refuses to start; on
+  hosts where it does start, `container.forwarding`).
+
 ## Phased implementation plan
 
 Each phase ends merged to `develop` with tests, docs and the inventory
@@ -766,7 +843,7 @@ examples updated, and is usable on its own.
 
 | Phase | Scope | Done when |
 |-------|-------|-----------|
-| **C1. Containers without push** | `pkg/container` model; SSH unix-socket forwarding in `transport.SSH`; GET-only Docker and Podman API client; CLI fallbacks (`docker`/`podman inspect`, `crictl -o json`); `modules/container` Collect; checks that need no namespace data: state, restart-loop, health, exposure (with firewall facts), image-age, limits, subnets, disk, logs, and oom from `OOMKilled`; env redaction; `containers:` options in examples and navigator.yaml | `nav collect` and `nav check` show containers on navdev with Podman (rootless and rootful) from a Mac, over socket and over CLI |
+| **C1. Containers without push** (built) | `pkg/container` model; SSH unix-socket forwarding in `transport.SSH`; GET-only Docker and Podman API client; CLI fallbacks (`docker`/`podman inspect`, `crictl -o json`); `modules/container` Collect; checks that need no namespace data: state, restart-loop, health, exposure (with firewall facts), image-age, limits, subnets, disk, logs, and oom from `OOMKilled`; env redaction; `containers:` options in examples and navigator.yaml | `nav collect` and `nav check` show containers on navdev with Podman (rootless and rootful) from a Mac, over socket and over CLI |
 | **C2. Collector and push** | `cmd/nav-collector`, `pkg/collector` protocol and Session, `pkg/collector/agent` tasks (`runtime.inventory`, `netns.scan`, `cgroup.stats`), upload script with directory search, noexec detection, self-delete, sweep, limits, deadline, the root path through `RunPrivileged`; `Env.Collector`; embedded builds through `make build` and the `embedcollector` tag; `collector:` options and the project `policy:`; push logging; container.mtu, container.dns, oom from cgroups | `nav check` on navdev pushes, runs as user and as root, leaves nothing behind (checked by listing the candidate directories), and falls back cleanly with push denied or `/run/user` noexec |
 | **C3. Packaging and integrity** | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
 | **C4. Network depth and the map** | containers as map devices behind host bridges (veth peers), `topology.container-mtu-mismatch` against the switch port, subnet overlap against the site map, container.forwarding with iptables via sudo | `nav map` on the lab shows navdev's containers and the MTU check carries through to switch1's port (read-only) |

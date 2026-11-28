@@ -1,0 +1,218 @@
+package container
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jeubanks/navigator/pkg/module"
+)
+
+func withNow(t *testing.T, at time.Time) {
+	t.Helper()
+	old := now
+	now = func() time.Time { return at }
+	t.Cleanup(func() { now = old })
+}
+
+func checksByID(t *testing.T, rs []module.CheckResult) map[string]module.CheckResult {
+	t.Helper()
+	out := map[string]module.CheckResult{}
+	for _, r := range rs {
+		out[r.ID] = r
+	}
+	return out
+}
+
+func TestCheckNavdevSockets(t *testing.T) {
+	rec := loadRecording(t)
+	withNow(t, rec.RecordedAt)
+	tr := &replay{rec: rec}
+	rs, err := New().Check(context.Background(), newEnv(tr, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := checksByID(t, rs)
+	want := map[string]module.Status{
+		"container.runtime":      module.StatusPass,
+		"container.state":        module.StatusPass,
+		"container.restart-loop": module.StatusFail,
+		"container.oom":          module.StatusPass,
+		"container.health":       module.StatusSkip,
+		"container.exposure":     module.StatusWarn,
+		"container.privileges":   module.StatusPass,
+		"container.image-age":    module.StatusWarn,
+		"container.limits":       module.StatusPass,
+		"container.subnets":      module.StatusPass,
+		"container.forwarding":   module.StatusPass,
+		"container.disk":         module.StatusPass,
+		"container.logs":         module.StatusWarn,
+	}
+	for id, st := range want {
+		if got[id].Status != st {
+			t.Errorf("%s = %s (%s), want %s", id, got[id].Status, got[id].Message, st)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d checks, want %d", len(got), len(want))
+	}
+	for _, sub := range []string{"docker 29.10.1 (socket, 2 containers)", "podman-rootless 6.1.4 (socket, 1 container)"} {
+		if !strings.Contains(got["container.runtime"].Message, sub) {
+			t.Errorf("runtime message %q lacks %q", got["container.runtime"].Message, sub)
+		}
+	}
+	// Without sudo, rootful Podman is noted in facts, not warned about.
+	if strings.Contains(got["container.runtime"].Message, "podman not read") {
+		t.Errorf("runtime warns about rootful podman: %s", got["container.runtime"].Message)
+	}
+	if m := got["container.restart-loop"].Message; !strings.Contains(m, "docker/flappy is in a restart loop") {
+		t.Errorf("restart-loop: %s", m)
+	}
+	ex := got["container.exposure"].Message
+	if !strings.Contains(ex, "docker/web publishes 8080/tcp") || !strings.Contains(ex, "whatever firewalld allows") {
+		t.Errorf("exposure: %s", ex)
+	}
+	if strings.Contains(ex, "podman-rootless/web publishes 8081/tcp on all addresses (container port 80);") {
+		t.Errorf("rootless port should not mention the firewall bypass: %s", ex)
+	}
+	for _, p := range tr.paths {
+		if !strings.Contains(p, " GET /") {
+			t.Errorf("non-GET request %q", p)
+		}
+	}
+	for _, c := range tr.calls {
+		if strings.HasPrefix(c, "sudo") {
+			t.Errorf("ran %q without sudo allowed", c)
+		}
+	}
+}
+
+func TestCheckNavdevAllowListsPorts(t *testing.T) {
+	rec := loadRecording(t)
+	withNow(t, rec.RecordedAt)
+	rs, err := New().Check(context.Background(), newEnv(&replay{rec: rec}, map[string]any{
+		"container_expose_allow":       []any{"8080/tcp", 8081},
+		"container_image_max_age_days": 365,
+		"container_restart_warn":       0,
+		"container_ignore":             []any{"flap*"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := checksByID(t, rs)
+	for _, id := range []string{"container.exposure", "container.image-age", "container.restart-loop"} {
+		if got[id].Status != module.StatusPass {
+			t.Errorf("%s = %s: %s", id, got[id].Status, got[id].Message)
+		}
+	}
+}
+
+func TestCollectNavdevCLIFallback(t *testing.T) {
+	rec := loadRecording(t)
+	tr := &replay{rec: rec, noSockets: true}
+	f, err := New().Collect(context.Background(), newEnv(tr, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rts := f.Data["runtimes"].(map[string]any)
+	for _, id := range []string{"docker", "podman-rootless"} {
+		rt, _ := rts[id].(map[string]any)
+		if rt["via"] != "cli" {
+			t.Errorf("%s via %v, want cli", id, rt["via"])
+		}
+	}
+	cs := f.Data["containers"].(map[string]any)
+	var names []string
+	for _, id := range []string{"docker", "podman-rootless"} {
+		for _, c := range cs[id].([]any) {
+			names = append(names, id+"/"+c.(map[string]any)["name"].(string))
+		}
+	}
+	if got := strings.Join(names, " "); got != "docker/flappy docker/web podman-rootless/web" {
+		t.Errorf("containers = %s", got)
+	}
+	web := cs["podman-rootless"].([]any)[0].(map[string]any)
+	if web["image"] != "docker.io/library/nginx:latest" || web["state"] != "running" {
+		t.Errorf("podman CLI container = %v", web)
+	}
+	if env := web["env"].([]any); len(env) == 0 || strings.Contains(env[0].(string), "=") {
+		t.Errorf("env not redacted: %v", env)
+	}
+	nets := f.Data["networks"].(map[string]any)["podman-rootless"].([]any)
+	if n := nets[0].(map[string]any); n["name"] != "podman" || n["subnets"].([]any)[0] != "10.88.0.0/16" || n["bridge"] != "podman0" {
+		t.Errorf("podman network = %v", n)
+	}
+}
+
+func TestCollectNavdevSudo(t *testing.T) {
+	rec := loadRecording(t)
+	f, err := New().Collect(context.Background(), newEnv(&replay{rec: rec}, map[string]any{"sudo": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := f.Data["runtimes"].(map[string]any)["podman"].(map[string]any)
+	if rt["via"] != "cli+sudo" || rt["rootless"] != nil {
+		t.Errorf("rootful podman = %v", rt)
+	}
+	if _, ok := f.Data["unavailable"]; ok {
+		t.Errorf("unavailable = %v", f.Data["unavailable"])
+	}
+}
+
+func TestDockerDaemonDown(t *testing.T) {
+	rec := loadRecording(t)
+	probe := rec.Commands[CmdProbe]
+	probe.Stdout = strings.Replace(probe.Stdout, "Id=docker.service\nLoadState=loaded\nActiveState=active", "Id=docker.service\nLoadState=loaded\nActiveState=failed", 1)
+	if probe.Stdout == rec.Commands[CmdProbe].Stdout {
+		t.Fatal("probe fixture changed shape")
+	}
+	rec.Commands[CmdProbe] = probe
+	tr := &replay{rec: rec}
+	rs, err := New().Check(context.Background(), newEnv(tr, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := checksByID(t, rs)["container.runtime"]
+	if got.Status != module.StatusFail || !strings.Contains(got.Message, "docker is installed but not running: docker.service is failed") {
+		t.Errorf("runtime = %s: %s", got.Status, got.Message)
+	}
+	for _, p := range tr.paths {
+		if strings.HasPrefix(p, "/run/docker.sock ") {
+			t.Errorf("connected to the socket of a stopped docker (it would start it): %s", p)
+		}
+	}
+}
+
+func TestParseProbe(t *testing.T) {
+	p := parseProbe("uid=1000\nbin=docker\nsock=/run/docker.sock denied\nsock=/run/user/1000/podman/podman.sock rw\n" +
+		"Id=docker.service\nLoadState=loaded\nActiveState=active\nUnitFileState=enabled\n\n" +
+		"Id=ufw.service\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n")
+	if p.uid != 1000 || !p.bins["docker"] || p.bins["podman"] {
+		t.Errorf("probe = %+v", p)
+	}
+	if ok, found := p.sockets["/run/docker.sock"]; ok || !found {
+		t.Errorf("docker socket = %v %v", ok, found)
+	}
+	if !p.units["docker.service"].found() || p.units["ufw.service"].found() {
+		t.Errorf("units = %+v", p.units)
+	}
+	cs := p.candidates(nil)
+	if len(cs) != 1 || cs[0].rt.ID != "docker" || !cs[0].root || cs[0].sockOK {
+		t.Errorf("candidates = %+v", cs)
+	}
+}
+
+func TestNormRef(t *testing.T) {
+	for in, want := range map[string]string{
+		"nginx":                          "nginx:latest",
+		"docker.io/library/nginx:latest": "nginx:latest",
+		"library/nginx:1.27":             "nginx:1.27",
+		"registry:5000/app":              "registry:5000/app:latest",
+		"ghcr.io/x/y:v1@sha256:abc":      "ghcr.io/x/y:v1",
+	} {
+		if got := normRef(in); got != want {
+			t.Errorf("normRef(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
