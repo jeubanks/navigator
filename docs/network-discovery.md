@@ -1,0 +1,636 @@
+# Network discovery and topology mapping
+
+Status: design proposal. Nothing here is implemented yet.
+
+This document describes how `nav` finds devices on a network, feeds what it
+finds into the inventory, and draws the network as a topology map in the CLI
+(text, JSON/YAML, Graphviz, Mermaid) and later the TUI. It extends
+[design.md](design.md): discovery is built from the same module registry,
+transports, engine and output packages.
+
+## Inspiration: Meshwork
+
+[Meshwork](https://github.com/influxnetwork/meshwork) is an Electron desktop
+app (TypeScript, React) that scans a local network and draws its map. We
+studied its README, roadmap and source for ideas.
+
+**License.** Meshwork is GPL-3.0. Navigator is MIT. Copying or translating
+Meshwork code into Navigator would make the combined work GPL, so **no code,
+tables or test data are taken from Meshwork.** We borrow ideas and
+behaviour, which copyright does not cover, and write our own implementation
+from public standards (IEEE 802.1AB LLDP, the BRIDGE, Q-BRIDGE, IF and IP
+MIBs, RouterOS documentation). The project also reserves its name and logo,
+so Navigator never uses either.
+
+What Meshwork does, in short:
+
+1. **Find hosts** without admin rights: TCP connect probes on a small set of
+   "liveness" ports, the system `ping`, and the operating system's ARP
+   (neighbour) table. Speed presets (cautious, balanced, aggressive) and
+   adaptive per-host timeouts.
+2. **Identify** each host: reverse DNS, mDNS, NetBIOS, SSDP/UPnP, ONVIF,
+   HTTP title and `Server` header, TLS certificate names, the SSH greeting,
+   and the IEEE OUI registry for the vendor. Every reply is size-capped and
+   time-limited.
+3. **Read managed switches** over SNMP v2c, read-only: LLDP and CDP
+   neighbours, MAC (FDB) tables from BRIDGE-MIB and Q-BRIDGE-MIB, ARP via
+   IP-MIB, 802.1Q VLANs, spanning tree port states, PoE and interface
+   counters.
+4. **Build a map** in which every device is keyed by MAC and every link
+   carries how it is known: a link a switch confirmed is solid, a link no
+   switch saw is drawn dashed as *assumed*.
+5. **Analyse** the map: loops (a switch that hears its own LLDP on another
+   port), native VLAN and duplex mismatches between the two ends of a link.
+6. **Export** PNG/SVG, a connections CSV (switch, port, VLAN, PoE, path to
+   gateway) and a PDF site report.
+
+Ideas we adopt:
+
+| Idea | Why it matters for nav |
+|------|------------------------|
+| Evidence and confidence on every device and link | A map that shows guesses as facts is worse than no map. Every edge in nav says where it came from. |
+| Unknown is left blank, never guessed | Exports and JSON leave a field empty rather than invent a port or VLAN. |
+| Network identity from the gateway's MAC | Two sites that both use `192.168.88.0/24` (the RouterOS default) stay separate scan histories. |
+| No admin rights for a basic scan | TCP connect and the OS neighbour table work on a locked-down Windows or Mac laptop. Raw ICMP is optional. |
+| Size caps and time limits on every probe | A misbehaving device cannot stall or flood a scan. |
+| Timing presets | `cautious` for production networks, `aggressive` for a lab. |
+| Loop and mismatch analysis | These become ordinary nav checks with pass/warn/fail. |
+| Device "new since last scan" | Falls out of nav's baselines and drift. |
+| Read-only by design | Discovery and mapping never change device config. |
+
+Where nav deliberately differs:
+
+- **Authenticated APIs first, SNMP second.** nav already holds credentials for
+  the switches and hosts in its inventory. RouterOS REST, `ip -j` on Linux
+  and the Kubernetes API give richer and more reliable data than SNMP v2c, so
+  SNMP is the fallback for vendors nav has no module for.
+- **Crawl, not only sweep.** nav can follow LLDP/MNDP/CDP neighbours from a
+  seed switch to the next managed device, within an explicit scope.
+- **CLI first, text formats out.** nav has no canvas. It emits text, JSON,
+  Graphviz DOT and Mermaid, and lets Graphviz or a Markdown viewer do layout.
+- **The inventory is the source of truth.** Scans *propose* targets. Nothing
+  is written to `navigator.yaml` unless the user asks.
+
+## Concepts
+
+- **Scan:** one run of discovery. It produces a *snapshot*.
+- **Snapshot:** devices, interfaces, links, addresses and evidence as seen at
+  one time, stored on disk and comparable with earlier snapshots.
+- **Network:** a named history of snapshots, identified by the gateway MAC of
+  the local subnet or by the scanned ranges when nav is not on that subnet.
+- **Observation:** one fact from one source, for example "sw-core port
+  ether5 has LLDP neighbour sw-rack2 port sfp-sfpplus1". Observations are
+  merged into devices and links.
+- **Proposal:** a target nav suggests adding to the inventory.
+
+## Architecture
+
+```
+            seeds (CIDRs, ranges, inventory targets)
+                          │
+          ┌───────────────┴────────────────┐
+          ▼                                ▼
+  pkg/discovery/sweep              module Mapper (authenticated)
+  TCP/ICMP probes, OS ARP,         mikrotik: REST /ip/neighbor, bridge host…
+  identify (SSH, HTTP, TLS,        linux: ip -j link/addr/neigh, lldpctl
+  mDNS, MNDP listen, rDNS, OUI)    kubernetes: nodes → host addresses
+          │                        snmp (later): LLDP/BRIDGE/Q-BRIDGE MIBs
+          │                                │
+          └──────────► observations ◄──────┘
+                           │
+                           ▼
+                 pkg/topology/merge
+          device identity, link pairing, confidence
+                           │
+            ┌──────────────┼────────────────┬──────────────┐
+            ▼              ▼                ▼              ▼
+     snapshot store   inventory         topology       renderers
+     (history, diff)  proposals         checks         text/json/yaml/
+                      (nav discover     (loops,        dot/mermaid/csv,
+                       --write)          mismatches)   TUI map view
+```
+
+New packages:
+
+| Package | Purpose |
+|---------|---------|
+| `pkg/topology` | Graph model (devices, interfaces, links, evidence), merge, analysis, snapshot store and diff. No I/O except the store. |
+| `pkg/topology/render` | Text tree, links table, DOT, Mermaid, CSV. JSON/YAML go through `pkg/output`. |
+| `pkg/discovery` | Unauthenticated sweep: range parsing, probes, OS neighbour table, identify, OUI lookup, timing profiles. |
+| `pkg/discovery/mndp` | MikroTik Neighbor Discovery Protocol listener (UDP 5678). |
+| `pkg/transport/snmp` | SNMP v2c/v3 client wrapper (later phase). |
+
+### Module capability: `Mapper`
+
+The existing `Discoverer` returns `[]inventory.Target` and stays as it is,
+for modules that can list targets directly (Kubernetes nodes). Topology needs
+richer data, so a new optional capability is added beside it:
+
+```go
+// Mapper reports what a target knows about the network around it.
+type Mapper interface {
+    Map(ctx context.Context, env *Env) (*topology.Observations, error)
+}
+```
+
+`topology.Observations` is the per-target raw material: the device's own
+identity, its interfaces, and the tables it holds about others.
+
+```go
+type Observations struct {
+    Source     string          // target name, or "sweep"
+    Device     DeviceInfo      // identity, model, serial, version, chassis MAC
+    Interfaces []Interface     // name, type, MAC, MTU, speed, duplex, oper status, LAG members, PVID
+    Addresses  []Address       // IP/prefix on interface
+    Neighbors  []Neighbor      // LLDP/CDP/MNDP: local port, remote identity, remote port, mgmt IP, MAC, platform, caps
+    FDB        []FDBEntry      // MAC, VLAN, port, local/dynamic
+    ARP        []ARPEntry      // IP, MAC, interface
+    VLANs      []VLAN          // ID, name, tagged and untagged ports
+    Routes     []Route         // default route and connected subnets, for gateway inference
+}
+```
+
+Modules translate vendor data into these structs. All graph logic lives in
+`pkg/topology`, so a new vendor only writes a parser.
+
+### Graph model
+
+```go
+type Snapshot struct {
+    Schema    string    // "nav.topology/v1"
+    Network   NetworkID // fingerprint, CIDR, gateway IP and MAC
+    StartedAt, FinishedAt time.Time
+    Devices   []Device
+    Links     []Link
+    Warnings  []string  // sources that failed, partial data
+}
+
+type Device struct {
+    ID         string            // stable key, see "Device identity"
+    Name       string            // identity / sysName / hostname / rDNS
+    Role       Role              // router, switch, ap, host, k8s-node, unknown
+    Vendor     string            // OUI or module
+    Model, OS, Version, Serial string
+    MACs       []string
+    Addresses  []string
+    Interfaces []Interface
+    Target     string            // inventory target name if managed
+    Managed    bool              // nav read it with credentials
+    Confidence Confidence        // for Role/OS guesses
+    Evidence   []Evidence
+}
+
+type Link struct {
+    A, B       Endpoint          // device ID + interface name (may be empty)
+    Kind       LinkKind          // physical, lag, wireless, logical
+    Confidence Confidence        // confirmed | reported | inferred | assumed
+    VLANs      []int
+    Speed      int64
+    Evidence   []Evidence
+}
+
+type Evidence struct {
+    Source string // target name or "sweep"
+    Method string // lldp, mndp, cdp, fdb, arp, tcp, mdns, snmp…
+    Detail string
+    Seen   time.Time
+}
+```
+
+### Device identity
+
+Devices are merged in this order of strength:
+
+1. Inventory target name, when an observation comes from a managed target.
+2. Serial number (RouterBOARD serial, DMI serial).
+3. Chassis MAC from LLDP, or the bridge/base MAC of a managed device.
+4. Any interface MAC seen on a managed device (so a router with several
+   addresses appears once).
+5. MAC from ARP or FDB for unmanaged hosts.
+6. IP address alone, last and weakest, only within one snapshot.
+
+LLDP chassis IDs differ from bridge MACs on some vendors, so the matcher
+also tries management IP and normalised hostname (lower case, domain
+stripped), as Meshwork does. Interface names are normalised for matching
+(`GigabitEthernet1/0/1` ≡ `Gi1/0/1`, case and spaces ignored) but the
+original name is kept for display.
+
+### Link confidence
+
+| Level | Rule | DOT style | Mermaid |
+|-------|------|-----------|---------|
+| `confirmed` | Both ends report each other (LLDP/MNDP/CDP), or one end reports it and the other end's port and MAC agree | solid | `---` |
+| `reported` | Only one managed end reports the neighbour | solid, grey | `---` with label |
+| `inferred` | A port's FDB holds exactly one non-local MAC (an edge port), or a host's MAC is learned on that port of the closest switch | dotted | `-.-` |
+| `assumed` | A host was found by sweep but no switch shows where it is plugged in. It is attached to its subnet's gateway or to a subnet node | dashed | `-.-` with `?` |
+
+FDB inference finds the switch nearest a host by choosing the port where the
+MAC is learned that is not an uplink (an uplink is a port with an LLDP/MNDP
+neighbour that is a switch, or a port with many MACs). A link on a port with
+several unmanaged MACs goes to an "unmanaged segment" node rather than
+pretending the hosts plug in directly.
+
+Bonded ports (RouterOS bonding, Linux bond, LACP) become one `lag` link with
+member links listed.
+
+## Data sources
+
+### Sweep (no credentials)
+
+`pkg/discovery` scans ranges the user names (`10.0.10.0/24`,
+`10.0.10.1-50`, a single IP, or `auto` for the subnet of each local
+interface).
+
+- **Liveness:** TCP connect to a short list of common ports (22, 80, 443,
+  8291 Winbox, 8728/8729 RouterOS API, 161 is UDP and skipped, 445, 3389,
+  6443 Kubernetes, 10250 kubelet). A `refused` reply also proves the host is
+  up. ICMP echo is used where it works without privileges (Linux with
+  `net.ipv4.ping_group_range`, macOS unprivileged ICMP); on Windows and
+  elsewhere nav falls back to TCP only. No raw sockets, no admin rights.
+- **Neighbour table:** after the probes, read the controller's ARP/NDP
+  table, which holds MACs for every host on the attached subnet that
+  answered anything:
+  - Linux: `/proc/net/arp` and `ip -j neigh`
+  - macOS: `arp -an`
+  - Windows: `Get-NetNeighbor` (PowerShell) with `arp -a` as fallback
+- **Identify:** for live hosts only, each bounded by a size cap and timeout:
+  SSH greeting (`SSH-2.0-ROSSSH` means RouterOS), HTTP title and `Server`,
+  TLS certificate subject and SANs, reverse DNS, mDNS service types, and the
+  OUI vendor from an embedded, compressed snapshot of the IEEE registry
+  (refreshed by `nav oui update`; the IEEE data is not Meshwork's).
+- **MNDP listen:** listen on UDP 5678 for the length of the scan. RouterOS
+  devices broadcast their identity, MAC, version, board and interface name,
+  so a laptop on the same L2 segment finds every MikroTik there, even ones
+  with no IP address in the scanned range.
+- **SNMP probe** (later phase): if the user supplies a community or v3
+  credential reference, `sysDescr`/`sysObjectID`/`sysName` for each live
+  host on UDP 161.
+
+Timing profiles set probe concurrency, per-probe timeout and retries:
+
+| Profile | Concurrency | TCP timeout | Retries | Use |
+|---------|-------------|-------------|---------|-----|
+| `cautious` | 32 | 1.5s | 2 | Production, slow WAN links |
+| `balanced` (default) | 128 | 800ms | 1 | Most LANs |
+| `aggressive` | 512 | 300ms | 0 | Labs |
+
+Timeouts adapt per host after the first reply (a multiple of measured RTT,
+bounded by the profile), so a far site does not lose hosts to a short fixed
+timeout. Hosts that missed every probe but share a /24 with live ones get
+one more pass, since a fast scan can finish before the OS resolves ARP.
+
+### MikroTik RouterOS (first)
+
+The MikroTik module implements `Mapper` over the RouterOS v7 REST API, with
+the same commands over SSH (`print detail terse` or `as-value`) for v6.
+Everything is read-only `GET`.
+
+| REST path | Feeds |
+|-----------|-------|
+| `/rest/system/identity`, `/system/resource`, `/system/routerboard` | Device name, model, serial, version |
+| `/rest/interface` | Interfaces, MAC, MTU/L2MTU, running, type |
+| `/rest/interface/ethernet` (+ `monitor` per port when asked) | Speed, duplex, auto-negotiation |
+| `/rest/interface/bonding` | LAG members |
+| `/rest/interface/bridge`, `/interface/bridge/port` | Bridge membership, PVID, STP role and state |
+| `/rest/interface/bridge/vlan` | Tagged and untagged ports per VLAN |
+| `/rest/interface/bridge/host` | FDB: MAC, VID, on-interface, local flag |
+| `/rest/interface/vlan` | L3 VLAN interfaces |
+| `/rest/ip/neighbor` | Neighbours: interface, address, MAC, identity, platform, version, board, remote interface name, `discovered-by` (MNDP, LLDP, CDP) |
+| `/rest/ip/neighbor/discovery-settings` | Which protocols and interface list are enabled (reported as a check) |
+| `/rest/ip/address`, `/ip/arp`, `/ip/route` | Addresses, ARP, default route and connected subnets |
+| `/rest/interface/ethernet/poe` | PoE out status, when present |
+| `/rest/interface/wifi/registration-table` (or `wireless/…`) | Wireless clients as `wireless` links |
+
+RouterOS is a good first target because one device gives all three neighbour
+protocols in one table, the FDB with VLAN IDs, and its own bridge VLAN table,
+which is exactly what link pairing and mismatch checks need. RouterOS
+specifics handled from the start:
+
+- `discovered-by` can list several protocols for one neighbour. They are one
+  observation with several methods, not several neighbours.
+- Not every neighbour entry carries the remote interface name (it depends on
+  the protocol and the remote device). When it is missing the link is
+  `reported`, not `confirmed`, until the other end is read.
+- `bridge/host` entries with `local=true` are the switch's own MACs and feed
+  device identity, not FDB inference.
+- Hardware-offloaded bridges on CRS3xx/CRS5xx report the same FDB as the
+  switch chip; nav uses the bridge view only.
+- Default `192.168.88.0/24` subnets on many sites are why network identity
+  uses the gateway MAC, not the subnet.
+- A check warns when neighbour discovery is enabled on WAN-facing interfaces,
+  since MNDP and LLDP leak identity and version there.
+
+### Linux
+
+The Linux module implements `Mapper` with `ip -j link`, `ip -j addr`,
+`ip -j neigh`, `ip -j route`, `bridge -j fdb` and `bridge -j vlan` where
+present, `/sys/class/net/*/bonding` for bonds, and `lldpctl -f json` when
+`lldpd` runs. A Linux host with lldpd becomes a fully `confirmed` endpoint;
+without it, it is matched to a switch port through FDB.
+
+### Kubernetes
+
+The Kubernetes module adds nodes as devices (role `k8s-node`) with their
+`InternalIP` and `ExternalIP`, and links each to the Linux target or swept
+host with the same address. Pod and service networking (CNI overlays) is out
+of scope for this design.
+
+### SNMP (later, for other vendors)
+
+`pkg/transport/snmp` wraps `github.com/gosnmp/gosnmp` (BSD-2-Clause, so
+fine for MIT). A generic `snmp` module implements `Mapper` for any target
+with `platform: snmp` or a known `sysObjectID`, reading by standard MIB:
+
+| MIB | Data |
+|-----|------|
+| SNMPv2-MIB `system` | sysName, sysDescr, sysObjectID, sysUpTime |
+| IF-MIB `ifTable`, `ifXTable` | Names, aliases, MAC, speed, oper status, counters |
+| LLDP-MIB (`1.0.8802.1.1.2`), LLDP-V2-MIB | Neighbours, chassis ID, port ID, mgmt address |
+| CISCO-CDP-MIB `cdpCacheTable` | CDP neighbours |
+| BRIDGE-MIB `dot1dTpFdbTable`, `dot1dBasePortTable`, `dot1dStpPortTable` | FDB, bridge port to ifIndex, STP state |
+| Q-BRIDGE-MIB `dot1qTpFdbTable`, `dot1qVlanStaticTable`, `dot1qPvid` | VLAN-aware FDB, VLAN membership, native VLAN |
+| IP-MIB `ipNetToPhysicalTable` (with `ipNetToMediaTable` fallback) | ARP |
+| POWER-ETHERNET-MIB | PoE |
+
+v2c and v3 (SHA/AES) are both supported from the first SNMP release;
+community strings and v3 keys are credential references like everything else
+(`keyring:snmp-site-a`), never in the inventory.
+
+## Crawl
+
+`nav discover` starts from seeds and follows neighbours:
+
+1. Seeds are inventory targets selected with the usual flags (`-t`, `-g`,
+   `-l`) and/or ranges (`--range 10.0.10.0/24`).
+2. Each managed seed runs its module's `Mapper`. Ranges run the sweep.
+3. Each neighbour with a management address inside `--scope` (required for
+   crawl; defaults to the seed ranges, or to the seeds' connected subnets) is
+   a candidate. If it matches an inventory target it is mapped with that
+   target's credentials. If it is not in the inventory, nav tries the
+   credential references listed in `discovery.credentials` (see below) for
+   its detected platform, and otherwise records it as unmanaged.
+4. Repeat to `--depth` (default 3) or until no new devices appear.
+
+Scope is a hard boundary: nav never sends a packet to an address outside it,
+and says how many neighbours it skipped because they were out of scope.
+
+## Feeding the inventory
+
+Discovery results reach `navigator.yaml` only through `nav discover --write`,
+which shows a diff first (like `plan`) and asks for confirmation unless
+`--yes` is given.
+
+- Only devices with a platform nav has a module for become proposals:
+  RouterOS (`kind: switch`, `platform: routeros`), Linux over SSH
+  (`kind: host`, `platform: linux`), Kubernetes API endpoints
+  (`kind: cluster`, needs a kubeconfig context so it is suggested, not
+  written). Everything else stays in the snapshot and the map only.
+- A proposal matches existing targets by address, MAC, serial and name, so
+  re-running discovery never duplicates a target. An existing target is
+  never modified, except that `--update-labels` may add missing
+  `discovered.*` labels.
+- New targets get `groups: [discovered]` plus labels
+  `discovered.by=<seed>`, `discovered.at=<date>`, and `site=<network name>`
+  when the network has one. Credentials are set to the reference that
+  worked during crawl, or left empty.
+- The file is edited through `yaml.v3` nodes so comments, order and
+  formatting in the rest of the file survive.
+
+Optional discovery settings in the inventory:
+
+```yaml
+discovery:
+  networks:
+    site-a:
+      ranges: [10.0.10.0/24, 10.0.20.0/24]
+      scope: [10.0.0.0/16]
+      timing: cautious
+  credentials:            # tried in order for unknown devices during crawl
+    routeros: [keyring:mikrotik-ro]
+    linux: [agent]
+    snmp: [keyring:snmp-ro]
+  ignore:
+    - 10.0.10.250         # a printer that hates port scans
+```
+
+## Snapshots and history
+
+Each scan is saved as JSON (schema `nav.topology/v1`) under the user state
+directory: `~/.local/state/navigator/scans/<network>/<timestamp>.json` on
+Linux and macOS (respecting `XDG_STATE_HOME`), and
+`%LocalAppData%\navigator\scans\...` on Windows. `nav map` reads the latest
+snapshot by default, so drawing a map does not rescan.
+
+`nav map diff [--since <time|snapshot>]` lists devices that appeared or
+disappeared, links that moved port, and devices whose IP changed. A device
+counts as new only in the first snapshot that saw it. This reuses the
+baseline and drift engine from design.md.
+
+## CLI
+
+```
+nav scan <range|auto>... [--ports live|top|all|<list>] [--timing cautious|balanced|aggressive]
+                         [--identify] [--snmp <cred-ref>] [--network <name>]
+    Unauthenticated sweep. Prints hosts (IP, MAC, vendor, name, open ports, guess).
+
+nav discover [-t/-g/-l seeds] [--range <cidr>]... [--scope <cidr>]... [--depth N]
+             [--write [--yes]] [--network <name>]
+    Map managed seeds, crawl neighbours, sweep ranges, save a snapshot,
+    print proposals. --write merges proposals into navigator.yaml.
+
+nav map [--network <name>] [--snapshot <id>] [--rescan] [--root <device>]
+        [--view all|infra|l2|l3] [--vlan <id>] [-o text|table|json|yaml|dot|mermaid|csv]
+    Render a snapshot.
+
+nav map links   [...]   Connections table: device, port, peer, peer port, VLANs, speed, confidence
+nav map diff    [...]   Changes between snapshots
+nav map check   [...]   Topology checks (also run by `nav check` when a snapshot exists)
+nav oui update          Refresh the embedded vendor database into the state dir
+```
+
+`nav map` with `--rescan` runs `discover` with the network's saved settings
+first. All commands take the global `-o`, `--concurrency` and `--timeout`
+flags, and `check` keeps the exit code 2 rule.
+
+### Output formats
+
+**Text** (default for a terminal): a tree from the root (the gateway, or
+`--root`), ports in brackets, confidence marks, unmanaged segments grouped.
+
+```
+gw-01 (RB5009, RouterOS 7.16)  10.0.10.1
+├─ [sfp-sfpplus1] ══ [sfp-sfpplus1] sw-core (CRS326, 7.16)      confirmed lldp,mndp
+│  ├─ [ether1-2 bond0] ══ [eno1,eno2] k8s-node-1 (Linux)       confirmed lldp
+│  ├─ [ether5] ── [sfp1] sw-rack2 (CRS309, 7.15)               reported  mndp
+│  │  └─ [ether3] ·· ap-lobby 10.0.10.41 (Ubiquiti)            inferred  fdb
+│  └─ [ether9] ·· unmanaged segment (4 hosts)                   inferred  fdb
+│     ├─ 10.0.10.60 printer-2f (HP)
+│     └─ …
+└─ ?? 10.0.10.87 linux-test (Linux)                             assumed   arp
+```
+
+`══` LAG, `──` physical, `··` inferred, `??` assumed. With `--no-color` or
+when piped, marks fall back to ASCII (`==`, `--`, `..`, `??`).
+
+**JSON / YAML:** the `Snapshot` struct above, stable and versioned by
+`schema`, for scripts and for other tools to draw their own maps.
+
+**DOT (Graphviz):**
+
+```dot
+graph "site-a" {
+  graph [rankdir=LR, overlap=false, splines=true];
+  node  [shape=box, style=rounded, fontname="Helvetica"];
+  "gw-01"   [label="gw-01\nRB5009 · 10.0.10.1", shape=box3d];
+  "sw-core" [label="sw-core\nCRS326"];
+  "gw-01" -- "sw-core" [taillabel="sfp-sfpplus1", headlabel="sfp-sfpplus1"];
+  "sw-core" -- "sw-rack2" [taillabel="ether5", headlabel="sfp1", color=gray40];
+  "sw-rack2" -- "ap-lobby" [taillabel="ether3", style=dotted];
+  "gw-01" -- "linux-test" [style=dashed, label="?"];
+  subgraph cluster_unmanaged_ether9 { label="unmanaged (sw-core ether9)"; ... }
+}
+```
+
+`nav map -o dot | dot -Tsvg > site-a.svg` gives an SVG. nav does not depend
+on Graphviz; it only writes DOT. Roles map to shapes (router `box3d`, switch
+`box`, host `ellipse`, k8s node `component`), LAGs get `penwidth=3`, and
+`--view l2 --vlan 20` keeps only links carrying VLAN 20.
+
+**Mermaid:** `flowchart LR` with `---` for confirmed and reported links,
+`-.-` for inferred and assumed, and port names as edge labels. It renders in
+GitHub, GitLab and most Markdown viewers, so a map can go straight into a
+runbook or a PR.
+
+```mermaid
+flowchart LR
+  gw01["gw-01<br/>RB5009"] ---|"sfp-sfpplus1 ⇄ sfp-sfpplus1"| swcore["sw-core<br/>CRS326"]
+  swcore ---|"ether5 ⇄ sfp1"| swrack2["sw-rack2"]
+  swrack2 -.-|"ether3"| aplobby(["ap-lobby"])
+  gw01 -.-|"?"| linuxtest(["linux-test"])
+```
+
+**CSV:** `nav map links -o csv`: one row per link with both ends, VLANs,
+speed, PoE and confidence, plus "path to gateway" for each host, in the
+spirit of Meshwork's connections export. Unknown fields are empty.
+
+Large networks: text and Mermaid collapse unmanaged segments and hosts by
+default (`--hosts` expands them); DOT always includes everything.
+
+## Topology checks
+
+Analysis results are ordinary `CheckResult`s with IDs under `topology.*`, so
+they show up in `nav check`, reports and the TUI with no special case.
+
+| ID | Fails when |
+|----|-----------|
+| `topology.loop` | A switch hears its own LLDP/MNDP on another of its ports, or learns one of its own MACs on a port, and STP is not blocking one of them |
+| `topology.native-vlan-mismatch` | The two ends of a link have different PVID/native VLAN |
+| `topology.vlan-mismatch` | A VLAN is tagged on one end of a trunk and missing on the other |
+| `topology.duplex-mismatch`, `topology.speed-mismatch` | Ends disagree |
+| `topology.mtu-mismatch` | MTU/L2MTU differs across a link |
+| `topology.one-sided-neighbor` | (warn) A managed device sees a managed neighbour that does not see it back |
+| `topology.lag-incomplete` | (warn) Some LAG members are down or land on different peers |
+| `topology.new-device` | (warn, opt in) A device appeared since the previous snapshot |
+| `routeros.discovery-on-wan` | (warn) Neighbour discovery is enabled on a WAN interface list |
+
+A value that is not known on both ends is never reported as a mismatch.
+
+## TUI (later)
+
+The TUI gets a **Map** view built on the same snapshot:
+
+- Left: the text tree above, navigable, collapsible, filterable by VLAN,
+  role and confidence.
+- Right: the selected device or link with its interfaces, neighbours,
+  evidence and checks.
+- Keys to jump to the inventory target, rescan, show the links table, and
+  copy the equivalent CLI command (`nav map --root sw-core --vlan 20`).
+- `e` exports the current view as DOT/Mermaid/SVG (SVG through `dot` if it
+  is on `PATH`).
+
+A free-form graph canvas in the terminal is not planned; the tree plus
+detail pane is easier to read at a terminal's resolution.
+
+## Safety and etiquette
+
+- Read-only everywhere. No SNMP set, no REST `PUT/POST/PATCH`, no config
+  commands over SSH.
+- `nav scan` and `nav discover` print the ranges and probe count and ask for
+  confirmation for more than 4096 addresses unless `--yes` is given.
+- Scope is a hard boundary for crawl; `discovery.ignore` is honoured by
+  every source.
+- No privileged operations: no raw sockets, no promiscuous capture, nothing
+  that needs `sudo` or Administrator. Optional ICMP is used only where the OS
+  allows it unprivileged.
+- Every reply is size-capped and every probe time-limited.
+- The OUI refresh is the only outbound call that is not to a scanned
+  address, and it only happens on `nav oui update`.
+
+## Cross-platform notes
+
+- Neighbour table, default gateway and local interface discovery each have
+  `_linux.go`, `_darwin.go` and `_windows.go` implementations, with fixture
+  tests of each command's output.
+- MNDP needs to bind UDP 5678 with `SO_REUSEADDR`; if the port is busy (for
+  example Winbox is running), nav says so and skips MNDP.
+- Windows Firewall may block the inbound MNDP and mDNS replies; nav reports
+  "no replies, firewall may be blocking" rather than "no devices".
+- All paths go through `os.UserHomeDir`, `os.UserCacheDir` and `filepath`.
+
+## Testing
+
+- RouterOS: recorded REST JSON for each path above in
+  `modules/mikrotik/testdata/`, served by an `httptest` server, from at
+  least a CRS3xx switch, a hEX/RB5009 router and a CHR.
+- Linux: recorded `ip -j`, `bridge -j` and `lldpctl -f json` output through
+  the fixture transport.
+- `pkg/topology`: **reference topologies**, small directories of
+  observations with the expected snapshot, links and checks as golden files:
+  a line, a ring with STP, a ring without STP (loop), a LAG, a VLAN
+  mismatch, an unmanaged switch between two managed ones, a duplicated
+  `192.168.88.0/24` across two sites. Renderers have golden text, DOT and
+  Mermaid output.
+- Sweep: probes and parsers are unit tested against fixed outputs; a local
+  TCP listener and a fake MNDP sender cover the live paths.
+- Integration (build tag `integration`): a lab of three or more RouterOS CHR
+  VMs with LLDP and MNDP enabled, plus the Linux test box.
+
+## Dependencies
+
+| Need | Candidate | License |
+|------|-----------|---------|
+| SNMP | `github.com/gosnmp/gosnmp` | BSD-2-Clause |
+| ICMP | `golang.org/x/net/icmp` | BSD-3-Clause |
+| mDNS | own minimal query using `golang.org/x/net/dns/dnsmessage` | BSD-3-Clause |
+| OUI data | IEEE MA-L/MA-M/MA-S public registry, embedded compressed | IEEE public listing |
+| MNDP | own decoder (simple TLV over UDP) | — |
+
+All are compatible with MIT. No GPL dependency.
+
+## Where this fits in the phase plan
+
+The roadmap in design.md is built one step at a time. Proposed placement:
+
+| Step | Change |
+|------|--------|
+| 8 MikroTik module | **Add** `Mapper` over REST/SSH (neighbours, interfaces, bridge ports and VLANs, FDB, ARP, addresses). It reuses the REST client built for facts and checks, and is needed for topology checks anyway. |
+| 9 Kubernetes module | **Add** nodes as devices with addresses (small). |
+| **10 (new) Topology and `nav map`** | `pkg/topology` model, merge and confidence; `Mapper` on Linux; snapshot store; `nav discover` over inventory targets (no sweep yet); `nav map` with text, JSON/YAML, DOT, Mermaid and CSV; topology checks. MikroTik-only networks are fully usable at the end of this step. |
+| 11 Basic TUI | (was 10) Inventory and check views, plus the Map tree view. |
+| **12 (new) Sweep and inventory proposals** | `nav scan`, OS neighbour tables on all three platforms, identify, OUI, MNDP listener, crawl with scope, `nav discover --write`. |
+| 13–15 | (were 11–13) Plan/apply, baselines and drift (adds `nav map diff`), packaging. |
+| **Later** | SNMP transport and generic `snmp` module for other vendors; wireless links; TUI export; scheduled scans. |
+
+This keeps the first map useful early, since a MikroTik network can be
+mapped entirely from authenticated REST without any scanning, and puts the
+riskier, more platform-specific sweep code after the TUI.
+
+## Open questions
+
+1. Should `nav discover --write` be allowed to add targets with credentials
+   it found by trying `discovery.credentials`, or always leave credentials
+   empty for a person to fill in?
+2. Is a scan of the controller's own subnet (`nav scan auto`) acceptable as
+   a default, or should a range always be explicit?
+3. Do any sites need IPv6-only discovery in the first release? The model
+   supports IPv6 addresses, but the sweep is IPv4 first.

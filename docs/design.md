@@ -190,6 +190,8 @@ The inventory is a YAML file (`navigator.yaml` by default). Targets have
 groups and labels; selectors match labels with AND semantics
 (`role=leaf,site=dc1`). Discovery (Kubernetes nodes, LLDP neighbours from
 RouterOS) can propose new targets, written to the inventory only on request.
+Network scanning, discovery and topology maps are designed in
+[network-discovery.md](network-discovery.md).
 
 See `examples/inventory.yaml`.
 
