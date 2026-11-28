@@ -60,6 +60,9 @@ type options struct {
 	format output.Format
 	log    *slog.Logger
 	stderr io.Writer
+	// prompt, when set, asks for passwords instead of the terminal (the
+	// TUI sets it).
+	prompt func(prompt string) (string, error)
 }
 
 // controllerOS is the OS nav runs on; a variable so tests can override it.
@@ -113,7 +116,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		newMapCmd(o),
 		newDiscoverCmd(o),
 		newKeyringCmd(o),
-		newTUICmd(),
+		newTUICmd(o),
 	)
 	return root
 }

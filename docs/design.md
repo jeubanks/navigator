@@ -38,7 +38,7 @@ Non-goals (for now):
 ```
 cmd/nav/              main package (binary `nav`); wires modules and runs the CLI
 internal/cli/         Cobra commands (thin: parse flags, call engine, render)
-internal/tui/         Bubble Tea TUI (planned)
+internal/tui/         Bubble Tea TUI
 internal/version/     build metadata set via -ldflags
 pkg/inventory/        targets, groups, labels, selectors, inventory file loader
 pkg/module/           module interfaces, result types, registry
@@ -221,7 +221,7 @@ nav map links | check
 nav plan / apply     (planned)
 nav diff / baseline  (planned)
 nav report           (planned: markdown, html)
-nav tui              (planned)
+nav tui              inventory, facts, checks and saved map views
 nav completion       bash|zsh|fish|powershell
 ```
 
@@ -230,17 +230,37 @@ failed or a target errored.
 
 ## TUI
 
-Built with Bubble Tea, Bubbles and Lip Gloss, in `internal/tui`. It calls the
-same `engine` and `inventory` packages as the CLI. Planned views:
+Built with Bubble Tea, Bubbles and Lip Gloss, in `internal/tui`. The TUI
+holds no collection or check logic: it talks to a `tui.Backend` that
+`internal/cli` implements with the same code paths as `nav collect`,
+`nav check` and `nav map check`, so the two front ends cannot drift. It is
+read-only: collect and check are read-only operations, and the map view
+draws saved snapshots without contacting anything.
 
-- Inventory tree (groups → targets) with label filtering.
-- Target detail: facts, checks, interfaces, config.
-- Check results across targets with status filtering.
-- Diff view for plans and drift, with apply behind a confirmation.
-- Report preview and export.
+Views (keys `1`-`4`):
 
-Each TUI action shows the equivalent CLI command, which keeps the two in sync
-and teaches scripting.
+- **Inventory**: the selected targets, filtered with `/` (words match name,
+  address, kind, platform, transport or group; `key=value` matches labels),
+  with the target's settings, vars, the modules that handle it and its
+  latest collect and check status.
+- **Facts**: facts per target after `c` (selected) or `C` (every listed
+  target), flattened like `nav collect`, with `f` to filter keys and values.
+- **Checks**: results across targets after `r` / `R`, worst first, plus the
+  topology checks from the latest snapshot as in `nav check`; `s` cycles
+  all, warn+fail and fail, `t` shows the selected target only, and the
+  selected row's details show below.
+- **Map**: the network's latest saved snapshot as the `nav map` tree, the
+  links table or the topology findings (`v`), per network (`n`), with
+  hosts listed on `H`.
+
+Password prompts (SSH, sudo, SNMP) appear inside the TUI with the input
+hidden, one at a time; esc skips one and fails that run. Esc also cancels a
+running collect or check. The bottom line always shows the equivalent CLI
+command, which keeps the two in sync and teaches scripting.
+
+Later: a navigable, collapsible map tree with a device detail pane, a diff
+view for plans and drift with apply behind a confirmation, and report
+preview and export.
 
 ## Inventory and targeting
 
@@ -486,7 +506,7 @@ same diff engine powers plan output.
 | 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | done: REST (v7) and SSH (v7 JSON, v6 terse); `pkg/topology` observations and link confidence |
 | 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
 | 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks, `nav discover`; see [network-discovery.md](network-discovery.md) | done: merge, snapshots, Linux `Mapper`, `nav map`, `nav map links`, `nav map check` and the `topology.*` checks in `nav check`, `nav discover` with crawl, scope, discovery credentials and `--write` |
-| 11 | Basic TUI: inventory, check results and map tree views | planned |
+| 11 | Basic TUI: inventory, check results and map tree views | done: `nav tui` with Inventory, Facts, Checks and Map views over a CLI-implemented backend, in-TUI password prompts, teatest tests |
 | 12 | Network sweep (`nav scan`, `nav discover --range`), OS neighbour tables, identify and OUI, MNDP listener | planned (crawl with scope and `nav discover --write` moved into step 10) |
 | 13 | Plan/apply with backup, rollback and audit log | planned |
 | 14 | Baselines, drift and reports (adds `nav map diff`) | planned |
