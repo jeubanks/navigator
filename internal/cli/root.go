@@ -53,7 +53,11 @@ type options struct {
 
 	format output.Format
 	log    *slog.Logger
+	stderr io.Writer
 }
+
+// controllerOS is the OS nav runs on; a variable so tests can override it.
+var controllerOS = runtime.GOOS
 
 // NewRootCmd builds the command tree over reg.
 func NewRootCmd(reg *module.Registry) *cobra.Command {
@@ -69,6 +73,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 				return err
 			}
 			o.format = f
+			o.stderr = cmd.ErrOrStderr()
 			level := slog.LevelWarn
 			if o.verbose {
 				level = slog.LevelDebug
@@ -100,7 +105,8 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 // loadInventory resolves the inventory path. With no flag, no env var and no
 // ./navigator.yaml, it falls back to a single local host so the tool works
 // out of the box. The fallback's platform is the controller's OS, so on
-// macOS or Windows no Linux-only module claims it.
+// macOS or Windows no Linux-only module claims it; there a note on stderr
+// says that nav reads only Linux locally and how to add SSH targets.
 func (o *options) loadInventory() (*inventory.Inventory, error) {
 	path := o.inventoryPath
 	if path == "" {
@@ -108,8 +114,14 @@ func (o *options) loadInventory() (*inventory.Inventory, error) {
 	}
 	if path == "" {
 		if _, err := os.Stat(DefaultInventory); errors.Is(err, os.ErrNotExist) {
+			if controllerOS != "linux" && o.stderr != nil {
+				_, _ = fmt.Fprintf(o.stderr, "note: no inventory found, so nav is looking at this machine only. "+
+					"nav reads only Linux locally, and this machine is %s. To inspect Linux hosts from here, "+
+					"list them with transport: ssh in ./%s or pass -i (see examples/inventory.yaml).\n",
+					controllerOS, DefaultInventory)
+			}
 			return &inventory.Inventory{Targets: []inventory.Target{{
-				Name: "localhost", Kind: inventory.KindHost, Platform: runtime.GOOS, Transport: "local",
+				Name: "localhost", Kind: inventory.KindHost, Platform: controllerOS, Transport: "local",
 			}}}, nil
 		}
 		path = DefaultInventory

@@ -130,3 +130,13 @@ func TestCheckAndModuleFilter(t *testing.T) {
 		t.Error("check result not stamped with target")
 	}
 }
+
+func TestNoModuleMessageNamesSupportedPlatforms(t *testing.T) {
+	reg := module.NewRegistry()
+	_ = reg.Register(testModule{name: "good", kind: inventory.KindHost})
+	res := New(reg, Options{}).Run(context.Background(), OpCollect,
+		[]inventory.Target{{Name: "h", Kind: inventory.KindSwitch, Platform: "routeros"}})
+	if len(res) != 1 || res[0].Error != `no module supports kind "switch" platform "routeros"` {
+		t.Errorf("no kind match: %+v", res)
+	}
+}

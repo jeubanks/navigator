@@ -157,3 +157,32 @@ targets:
 		t.Errorf("unknown host: err=%v\n%s", err, out)
 	}
 }
+
+func TestLocalhostFallbackOnNonLinuxExplains(t *testing.T) {
+	old := controllerOS
+	controllerOS = "darwin"
+	t.Cleanup(func() { controllerOS = old })
+	t.Setenv("NAVIGATOR_INVENTORY", "")
+	t.Chdir(t.TempDir())
+
+	reg := module.NewRegistry()
+	if err := reg.Register(linux.New()); err != nil {
+		t.Fatal(err)
+	}
+	cmd := NewRootCmd(reg)
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"check"})
+	err := cmd.Execute()
+	var ee *ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 {
+		t.Fatalf("err = %v, want exit 2", err)
+	}
+	if !strings.Contains(errOut.String(), "nav reads only Linux locally, and this machine is darwin") {
+		t.Errorf("stderr missing note:\n%s", errOut.String())
+	}
+	if !strings.Contains(out.String(), "host modules support: linux") {
+		t.Errorf("stdout missing supported platforms:\n%s", out.String())
+	}
+}

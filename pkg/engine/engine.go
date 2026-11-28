@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,7 +115,7 @@ func (e *Engine) runTarget(ctx context.Context, op Operation, t inventory.Target
 
 	mods := e.modulesFor(t)
 	if len(mods) == 0 {
-		return []Result{{Target: t.Name, Error: fmt.Sprintf("no module supports kind %q platform %q", t.Kind, t.Platform)}}
+		return []Result{{Target: t.Name, Error: e.noModuleMessage(t)}}
 	}
 
 	env := module.NewEnv(t, e.opts.Dialer, e.opts.Log)
@@ -191,6 +193,29 @@ func (e *Engine) modulesFor(t inventory.Target) []module.Module {
 		}
 	}
 	return out
+}
+
+// noModuleMessage explains why no module claimed t, naming the platforms
+// that modules of t's kind do support so the fix is obvious.
+func (e *Engine) noModuleMessage(t inventory.Target) string {
+	msg := fmt.Sprintf("no module supports kind %q platform %q", t.Kind, t.Platform)
+	var plats []string
+	for _, m := range e.reg.All() {
+		info := m.Info()
+		if !slices.Contains(info.Kinds, t.Kind) {
+			continue
+		}
+		for _, p := range info.Platforms {
+			if !slices.Contains(plats, p) {
+				plats = append(plats, p)
+			}
+		}
+	}
+	if len(plats) > 0 {
+		sort.Strings(plats)
+		msg += fmt.Sprintf(" (%s modules support: %s)", t.Kind, strings.Join(plats, ", "))
+	}
+	return msg
 }
 
 // Failed reports whether any result errored or has a failing check.
