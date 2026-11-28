@@ -1,0 +1,46 @@
+// Package transport defines how Navigator runs commands on a target.
+package transport
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jeubanks/navigator/pkg/inventory"
+)
+
+// Result is the outcome of one command.
+type Result struct {
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+	ExitCode int    `json:"exit_code"`
+}
+
+// Transport runs commands on a single target.
+type Transport interface {
+	// Run executes cmd. A non-zero exit code is reported in Result, not as
+	// an error; errors mean the command could not be run at all.
+	Run(ctx context.Context, cmd string) (Result, error)
+	Close() error
+}
+
+// Dialer opens a transport for a target.
+type Dialer func(ctx context.Context, t inventory.Target) (Transport, error)
+
+// ErrUnsupported is returned when a target's transport is not available.
+var ErrUnsupported = errors.New("transport not supported")
+
+// Dial opens the built-in transport named by the target.
+func Dial(ctx context.Context, t inventory.Target) (Transport, error) {
+	switch t.Transport {
+	case "local", "":
+		if t.Transport == "" && t.Address != "" && t.Address != "localhost" && t.Address != "local" {
+			return nil, fmt.Errorf("%s: no transport set for remote address %q", t.Name, t.Address)
+		}
+		return Local{}, nil
+	case "ssh":
+		return DialSSH(ctx, t)
+	default:
+		return nil, fmt.Errorf("%s: %w: %q", t.Name, ErrUnsupported, t.Transport)
+	}
+}
