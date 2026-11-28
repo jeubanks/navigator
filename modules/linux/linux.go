@@ -83,7 +83,7 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 		"swap_free_kb":   s.swapFreeKB,
 		"uptime_seconds": s.uptimeSec,
 	}
-	ext := gatherExtended(r, boolVar(env.Target.Vars, "sudo"))
+	ext := gatherExtended(r, boolVar(env.Target.Vars, "sudo") || env.Target.BecomeCredentials != "")
 	for k, v := range ext.data {
 		data[k] = v
 	}

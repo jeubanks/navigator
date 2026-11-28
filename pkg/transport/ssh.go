@@ -63,6 +63,9 @@ type SSHOptions struct {
 	// credentials are "password". Nil means there is no one to ask, and
 	// those targets fail. The CLI reads the terminal with echo off.
 	Prompt func(user, addr string) (string, error)
+	// SudoPrompt asks for the sudo password of user@addr, for targets whose
+	// become_credentials are "password". Nil means there is no one to ask.
+	SudoPrompt func(user, addr string) (string, error)
 	// Keyring looks up the password stored under name, for targets whose
 	// credentials are "keyring:<name>". Default: the OS keyring (macOS
 	// Keychain, Secret Service on Linux, Windows Credential Manager).
@@ -136,15 +139,25 @@ func NewSSH(opts SSHOptions) *SSH {
 // it skips are resolved on first dial instead.
 func (s *SSH) PreparePasswords(targets []inventory.Target) error {
 	for _, t := range targets {
-		if t.Transport != "ssh" || !isPasswordRef(t.Credentials) {
+		if t.Transport != "ssh" {
 			continue
 		}
 		spec, err := s.spec(t)
 		if err != nil {
 			return err
 		}
-		if _, err := s.secret(spec); err != nil {
-			return fmt.Errorf("%s: %w", t.Name, err)
+		if isPasswordRef(t.Credentials) {
+			if _, err := s.secret(spec); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+		}
+		if t.BecomeCredentials != "" {
+			if err := validBecomeRef(t.BecomeCredentials); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+			if _, err := s.sudoSecret(spec, t.BecomeCredentials); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
 		}
 	}
 	return nil
@@ -183,7 +196,7 @@ func (s *SSH) Dial(ctx context.Context, t inventory.Target) (Transport, error) {
 	}
 	c, ok := s.conns[spec.key()]
 	if !ok {
-		c = &sshConn{pool: s, spec: spec, sem: make(chan struct{}, s.opts.MaxSessions)}
+		c = &sshConn{pool: s, spec: spec, sem: make(chan struct{}, s.opts.MaxSessions), sudo: map[string]*sudoState{}}
 		s.conns[spec.key()] = c
 	}
 	s.mu.Unlock()
@@ -191,7 +204,10 @@ func (s *SSH) Dial(ctx context.Context, t inventory.Target) (Transport, error) {
 	if _, err := c.client(ctx); err != nil {
 		return nil, fmt.Errorf("%s: %w", t.Name, err)
 	}
-	return &sshTransport{conn: c, name: t.Name}, nil
+	if err := validBecomeRef(t.BecomeCredentials); err != nil {
+		return nil, fmt.Errorf("%s: %w", t.Name, err)
+	}
+	return &sshTransport{conn: c, name: t.Name, become: t.BecomeCredentials}, nil
 }
 
 // Close closes every pooled connection. Transports from this pool stop
@@ -241,6 +257,10 @@ type sshConn struct {
 	pool *SSH
 	spec sshSpec
 	sem  chan struct{}
+
+	// sudo tracks sudo password validation per become reference.
+	sudoMu sync.Mutex
+	sudo   map[string]*sudoState
 
 	mu sync.Mutex
 	c  *ssh.Client
@@ -423,22 +443,17 @@ func isPasswordRef(ref string) bool {
 	return ref == "password" || (scheme == "keyring" && arg != "")
 }
 
-// secret returns the password for p, prompting or reading the keyring on
-// first use and caching it in memory for the pool's lifetime.
+// secret returns the login password for p, prompting or reading the
+// keyring on first use and caching it in memory for the pool's lifetime.
 func (s *SSH) secret(p sshSpec) (string, error) {
-	s.secretMu.Lock()
-	defer s.secretMu.Unlock()
-	if pw, ok := s.secrets[p.key()]; ok {
-		return pw, nil
-	}
-	var pw string
-	if name, ok := strings.CutPrefix(p.creds, "keyring:"); ok {
-		v, err := s.opts.Keyring(name)
-		if err != nil {
-			return "", fmt.Errorf("ssh: credentials %q: %w", p.creds, err)
+	return s.secretWith(p, func() (string, error) {
+		if name, ok := strings.CutPrefix(p.creds, "keyring:"); ok {
+			v, err := s.opts.Keyring(name)
+			if err != nil {
+				return "", fmt.Errorf("ssh: credentials %q: %w", p.creds, err)
+			}
+			return v, nil
 		}
-		pw = v
-	} else {
 		if s.opts.Prompt == nil {
 			return "", fmt.Errorf("ssh: credentials \"password\" for %s@%s: %w: no terminal to prompt on; store it with nav keyring set <name> and use keyring:<name>", p.user, p.addr, ErrAuth)
 		}
@@ -446,10 +461,24 @@ func (s *SSH) secret(p sshSpec) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("ssh: password for %s@%s: %w", p.user, p.addr, err)
 		}
-		pw = v
+		return v, nil
+	})
+}
+
+// secretWith returns the secret cached under p's key, or fetches and
+// caches it. Fetches are serialised so prompts never interleave.
+func (s *SSH) secretWith(p sshSpec, fetch func() (string, error)) (string, error) {
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	if pw, ok := s.secrets[p.key()]; ok {
+		return pw, nil
+	}
+	pw, err := fetch()
+	if err != nil {
+		return "", err
 	}
 	if pw == "" {
-		return "", fmt.Errorf("ssh: credentials %q for %s@%s: %w: empty password", p.creds, p.user, p.addr, ErrAuth)
+		return "", fmt.Errorf("ssh: %s for %s@%s: %w: empty password", p.creds, p.user, p.addr, ErrAuth)
 	}
 	s.secrets[p.key()] = pw
 	return pw, nil
@@ -605,13 +634,19 @@ func (probeKey) Verify([]byte, *ssh.Signature) error { return errors.New("probe 
 
 // sshTransport runs commands as separate sessions on a pooled connection.
 type sshTransport struct {
-	conn *sshConn
-	name string
+	conn   *sshConn
+	name   string
+	become string
 }
 
 // Run implements Transport. Commands run through the remote user's shell.
 // If ctx ends first the remote command is signalled and ctx.Err returned.
 func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
+	return t.run(ctx, cmd, "")
+}
+
+// run executes cmd with stdin as its standard input (closed when empty).
+func (t *sshTransport) run(ctx context.Context, cmd, stdin string) (Result, error) {
 	select {
 	case t.conn.sem <- struct{}{}:
 	case <-ctx.Done():
@@ -627,6 +662,9 @@ func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
 
 	var out, errb bytes.Buffer
 	sess.Stdout, sess.Stderr = &out, &errb
+	if stdin != "" {
+		sess.Stdin = strings.NewReader(stdin)
+	}
 	done := make(chan error, 1)
 	go func() { done <- sess.Run(cmd) }()
 

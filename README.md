@@ -49,6 +49,11 @@ password in the OS keyring and use `credentials: keyring:<name>`:
 ./bin/nav collect -t web-1 --ask-pass # or prompt for every selected SSH target
 ```
 
+Root-only facts (firewall rules, socket owners) use sudo when a target sets
+`vars.sudo: true` (passwordless sudo) or `become_credentials`: `password`,
+`keyring:<name>`, or `ssh` to reuse the login password. `-K/--ask-become-pass`
+prompts for the sudo password of every selected SSH target.
+
 ## Development
 
 ```sh

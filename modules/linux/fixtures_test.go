@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -57,6 +58,9 @@ var fixtureFiles = map[string]string{
 	CmdNft:            "nft",
 }
 
+// fixtureSudoPassword is the sudo password fixture hosts accept.
+const fixtureSudoPassword = "root-pw"
+
 // hostHandler answers commands from a testdata host directory. Commands
 // prefixed with "sudo -n " read <name>.sudo.txt instead, when present.
 func hostHandler(t testing.TB, dir string) sshtest.Handler {
@@ -64,10 +68,27 @@ func hostHandler(t testing.TB, dir string) sshtest.Handler {
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
 	}
-	return func(_ context.Context, cmd string, stdout, stderr io.Writer) int {
+	return func(ctx context.Context, cmd string, stdout, stderr io.Writer) int {
 		suffix := ""
 		if c, ok := strings.CutPrefix(cmd, "sudo -n "); ok {
 			cmd, suffix = c, ".sudo"
+		}
+		// sudo -S -p '<prompt>' (-v | -- sh -c '<script>'): a sudo that
+		// wants fixtureSudoPassword on stdin.
+		if rest, ok := strings.CutPrefix(cmd, "sudo -S -p '"); ok {
+			prompt, rest, _ := strings.Cut(rest, "' ")
+			_, _ = io.WriteString(stderr, prompt)
+			line, _ := bufio.NewReader(sshtest.Stdin(ctx)).ReadString('\n')
+			if strings.TrimSuffix(line, "\n") != fixtureSudoPassword {
+				_, _ = fmt.Fprintf(stderr, "\nSorry, try again.\n%s\nsudo: 1 incorrect password attempt\n", prompt)
+				return 1
+			}
+			if rest == "-v" {
+				return 0
+			}
+			arg := strings.TrimPrefix(rest, "-- sh -c ")
+			script := strings.ReplaceAll(arg[1:len(arg)-1], `'\''`, "'")
+			cmd, suffix = strings.TrimPrefix(script, "exec </dev/null; "), ".sudo"
 		}
 		name, ok := fixtureFiles[cmd]
 		if !ok {

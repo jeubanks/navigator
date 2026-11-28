@@ -18,6 +18,12 @@ import (
 // and returns an Env for a target on it.
 func sshHost(t *testing.T, host string, vars map[string]any) (*module.Env, *sshtest.Server) {
 	t.Helper()
+	return sshHostBecome(t, host, vars, "", nil)
+}
+
+// sshHostBecome is sshHost with become credentials and a keyring.
+func sshHostBecome(t *testing.T, host string, vars map[string]any, become string, keyring map[string]string) (*module.Env, *sshtest.Server) {
+	t.Helper()
 	t.Setenv("SSH_AUTH_SOCK", "")
 	dir := t.TempDir()
 	key := sshtest.NewKey(t)
@@ -26,12 +32,19 @@ func sshHost(t *testing.T, host string, vars map[string]any) (*module.Env, *ssht
 		KnownHosts:    []string{srv.WriteKnownHosts(t, dir)},
 		AgentSocket:   filepath.Join(dir, "no-agent"),
 		IdentityFiles: []string{},
+		Keyring: func(name string) (string, error) {
+			if pw, ok := keyring[name]; ok {
+				return pw, nil
+			}
+			return "", transport.ErrNoSecret
+		},
 	})
 	t.Cleanup(func() { _ = pool.Close() })
 	tg := inventory.Target{
 		Name: host, Kind: inventory.KindHost, Platform: "linux", Transport: "ssh",
 		Address: srv.Host, Port: srv.Port, User: "ops", Vars: vars,
-		Credentials: "file:" + key.WriteFile(t, dir, "id"),
+		Credentials:       "file:" + key.WriteFile(t, dir, "id"),
+		BecomeCredentials: become,
 	}
 	env := module.NewEnv(tg, transport.NewDialer(pool), nil)
 	t.Cleanup(func() { _ = env.Close() })
@@ -354,5 +367,38 @@ func TestCollectRockySudo(t *testing.T) {
 	want(t, d, "network.listening[2].process", "chronyd")
 	if _, ok := d["unavailable"]; ok {
 		t.Errorf("unavailable = %v", d["unavailable"])
+	}
+}
+
+// TestCollectRockySudoPassword reads root-only facts through a sudo that
+// wants a password, taken from the keyring. become_credentials alone turns
+// sudo on.
+func TestCollectRockySudoPassword(t *testing.T) {
+	env, _ := sshHostBecome(t, "rocky10", nil, "keyring:navdev-root", map[string]string{"navdev-root": fixtureSudoPassword})
+	f, err := New().Collect(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, f.Data, "network.firewall.rules.zone", "public")
+	want(t, f.Data, "network.listening[2].process", "chronyd")
+	if _, ok := f.Data["unavailable"]; ok {
+		t.Errorf("unavailable = %v", f.Data["unavailable"])
+	}
+}
+
+func TestCollectRockyWrongSudoPassword(t *testing.T) {
+	env, _ := sshHostBecome(t, "rocky10", nil, "keyring:navdev-root", map[string]string{"navdev-root": "wrong"})
+	f, err := New().Collect(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	un := f.Data["unavailable"].(map[string]string)
+	for _, k := range []string{"network.firewall.rules", "network.listening"} {
+		if !strings.Contains(un[k], "sudo password rejected") || strings.Contains(un[k], "wrong") {
+			t.Errorf("%s = %q", k, un[k])
+		}
+	}
+	if len(un) != 2 {
+		t.Errorf("unavailable = %v", un)
 	}
 }

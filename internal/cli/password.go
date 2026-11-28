@@ -31,6 +31,21 @@ func (o *options) sshPrompt(user, addr string) (string, error) {
 	return readPassword(o.stderr, fmt.Sprintf("%s@%s's password: ", user, addr))
 }
 
+// sudoPrompt asks for the sudo password of user@addr on the terminal.
+func (o *options) sudoPrompt(user, addr string) (string, error) {
+	return readPassword(o.stderr, fmt.Sprintf("[sudo] password for %s@%s: ", user, addr))
+}
+
+// askBecomePass makes every SSH target prompt for its sudo password, for
+// --ask-become-pass.
+func askBecomePass(targets []inventory.Target) {
+	for i := range targets {
+		if targets[i].Transport == "ssh" {
+			targets[i].BecomeCredentials = "password"
+		}
+	}
+}
+
 // askPass switches every SSH target to password auth, for --ask-pass.
 func askPass(targets []inventory.Target) {
 	for i := range targets {
