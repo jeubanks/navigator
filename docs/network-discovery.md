@@ -280,7 +280,13 @@ latest snapshot. Rules beyond the ones above:
   logical link.
 - The Linux `Mapper` runs `ip -j -d -s addr`, link speeds, `ip -j neigh`,
   `ip -j route`, `/proc/net/bonding`, `bridge -j fdb` and
-  `lldpctl -f json0` (under sudo when the target allows it).
+  `lldpctl -f json0`. lldpd is optional: without it the host is placed
+  from its MACs in the switches' FDB. lldpd's socket is root-only on most
+  distributions, so nav runs `lldpctl` under sudo when the target sets
+  `vars.sudo` or `become_credentials`; otherwise add the SSH user to the
+  `_lldpd` group. When lldpd runs but nav cannot read it, `nav map` warns.
+  A host that is a VM may hear nothing, since many hypervisor bridges do
+  not forward LLDP frames.
 
 ## Data sources
 

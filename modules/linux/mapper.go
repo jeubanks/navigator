@@ -96,6 +96,11 @@ func (m *Module) Map(ctx context.Context, env *module.Env) (*topology.Observatio
 		}
 	} else {
 		warn(lldp, err)
+		// lldpd is optional; say something only when it runs but nav
+		// cannot read it.
+		if res := r.get(lldp); res.code != 127 && strings.Contains(res.stderr+res.stdout, "Permission denied") {
+			o.Notes = append(o.Notes, "lldpctl: permission denied, so LLDP neighbours are missing; set vars.sudo or become_credentials, or add the user to the _lldpd group")
+		}
 	}
 	return o, nil
 }

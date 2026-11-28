@@ -176,6 +176,9 @@ func (o *options) snapshot(cmd *cobra.Command, mf *mapFlags) (s *topology.Snapsh
 			continue
 		}
 		if r.Observations != nil {
+			for _, n := range r.Observations.Notes {
+				warns = append(warns, r.Target+": "+n)
+			}
 			obs = append(obs, r.Observations)
 			read[r.Target] = true
 		}

@@ -27,7 +27,7 @@ IP-MIB, IP-FORWARD, BGP4, OSPF, IEEE 802.3ad LAG, ENTITY and HOST-RESOURCES)
 and fills the same map and routing model, so checks and links work the same.
 `nav map` reads all of them (LLDP/CDP/MNDP neighbours, bridge FDB tables,
 ARP, interfaces and bonds, plus `lldpctl`, `ip neigh` and `bridge fdb` on
-Linux) and stitches one topology: switch-to-switch links, LAGs, where hosts
+Linux, where lldpd is optional) and stitches one topology: switch-to-switch links, LAGs, where hosts
 plug in and what sits behind neighbours nav cannot read, each link labelled
 confirmed, reported, inferred or assumed. It draws a text tree, a links
 table, JSON/YAML, Graphviz DOT, Mermaid or CSV, and can save snapshots.

@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jeubanks/navigator/pkg/topology"
@@ -74,6 +75,10 @@ func TestMapRocky(t *testing.T) {
 	if len(o.ARP) != 4 || o.ARP[2].Complete {
 		t.Errorf("arp = %+v", o.ARP)
 	}
+	// lldpd runs but its socket is root-only: say so.
+	if len(o.Notes) != 1 || !strings.Contains(o.Notes[0], "_lldpd group") {
+		t.Errorf("notes = %v", o.Notes)
+	}
 	if !slices.Contains(o.Device.MACs, "52:54:00:12:34:56") {
 		t.Errorf("macs = %v", o.Device.MACs)
 	}
@@ -131,5 +136,18 @@ func TestMapDebianWithSwitch(t *testing.T) {
 	}
 	if lag != 1 || vm != 1 {
 		t.Errorf("links = %+v", s.Links)
+	}
+}
+
+// With sudo, lldpctl reads the daemon (recorded on navdev with lldpd
+// running and no neighbour in its table yet).
+func TestMapRockySudoLLDP(t *testing.T) {
+	env, _ := sshHost(t, "rocky10", map[string]any{"sudo": true})
+	o, err := New().Map(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Notes) != 0 || len(o.Neighbors) != 0 {
+		t.Errorf("notes = %v, neighbors = %+v", o.Notes, o.Neighbors)
 	}
 }
