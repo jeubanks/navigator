@@ -370,6 +370,11 @@ func (s *SSH) connect(ctx context.Context, p sshSpec) (*ssh.Client, error) {
 		if isPasswordRef(p.creds) && strings.Contains(err.Error(), "unable to authenticate") {
 			// Forget a rejected password so a later dial asks again.
 			s.forgetSecret(p)
+			if strings.Contains(err.Error(), "attempted methods [none]") {
+				// The password was never sent: the server listed neither
+				// password nor keyboard-interactive for this user.
+				return nil, fmt.Errorf("ssh: %s@%s: %w: the server offers no password login for this user (RouterOS turns it off once the user has an SSH key; use the key instead) (%w)", p.user, p.addr, ErrAuth, err)
+			}
 			return nil, fmt.Errorf("ssh: %s@%s: %w: password rejected, or the server does not allow password or keyboard-interactive auth (%w)", p.user, p.addr, ErrAuth, err)
 		}
 		return nil, fmt.Errorf("ssh: handshake with %s: %w", p.addr, err)

@@ -42,20 +42,43 @@ targets:
     become_credentials: ssh
     groups: [lab]
 
+  # RouterOS v7 over the REST API (HTTPS, www-ssl enabled on the switch).
+  # RouterOS certificates are usually self-signed: pin the certificate's
+  # SHA-256 with tls_fingerprint, or trust a CA with tls_ca_file.
   - name: sw-core-1
     kind: switch
     platform: routeros
     address: 10.0.0.2
     transport: api
+    user: nav-ro
     credentials: keyring:sw-core
     groups: [core]
     labels: {site: dc1, role: core}
+    vars:
+      tls_fingerprint: 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
 
+  # REST with the password from an environment variable, for CI.
   - name: sw-leaf-1
     kind: switch
     platform: routeros
     address: 10.0.0.11
+    transport: api
+    user: nav-ro
     credentials: env:ROUTEROS_PASSWORD
+    groups: [leaf]
+    labels: {site: dc1, role: leaf}
+    vars:
+      tls_ca_file: ~/.config/navigator/site-ca.pem
+
+  # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
+  # SSH password login for a user once that user has a key, unless
+  # /ip ssh always-allow-password-login=yes is set.
+  - name: sw-leaf-2
+    kind: switch
+    platform: routeros
+    address: 10.0.0.12
+    user: nav-ro
+    credentials: file:~/.ssh/navigator_ed25519
     groups: [leaf]
     labels: {site: dc1, role: leaf}
 

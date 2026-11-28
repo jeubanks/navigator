@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jeubanks/navigator/pkg/inventory"
+	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/transport"
 )
 
@@ -77,6 +78,13 @@ type Checker interface {
 	Check(ctx context.Context, env *Env) ([]CheckResult, error)
 }
 
+// Mapper reports what a target knows about the network around it: its
+// identity, interfaces, and the neighbour, FDB, ARP, VLAN and route tables
+// it holds. pkg/topology turns observations from many targets into a map.
+type Mapper interface {
+	Map(ctx context.Context, env *Env) (*topology.Observations, error)
+}
+
 // Applier computes and applies configuration changes.
 type Applier interface {
 	Plan(ctx context.Context, env *Env, desired map[string]any) (*Plan, error)
@@ -94,6 +102,9 @@ func Capabilities(m Module) []string {
 	}
 	if _, ok := m.(Checker); ok {
 		caps = append(caps, "check")
+	}
+	if _, ok := m.(Mapper); ok {
+		caps = append(caps, "map")
 	}
 	if _, ok := m.(Applier); ok {
 		caps = append(caps, "apply")

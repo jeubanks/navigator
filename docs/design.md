@@ -79,6 +79,7 @@ Capabilities are optional interfaces, detected by type assertion:
 | `Discoverer` | `Discover(ctx, env) ([]inventory.Target, error)` | Find new targets (e.g. cluster nodes, LLDP neighbours) |
 | `Collector`  | `Collect(ctx, env) (*Facts, error)`      | Gather read-only facts                    |
 | `Checker`    | `Check(ctx, env) ([]CheckResult, error)` | Evaluate health / compliance checks       |
+| `Mapper`     | `Map(ctx, env) (*topology.Observations, error)` | Report neighbours, FDB, ARP, VLANs and routes for the map |
 | `Applier`    | `Plan(ctx, env, desired)` / `Apply(ctx, env, plan)` | Compute a diff, then apply it   |
 
 `Info` declares which target kinds (`host`, `switch`, `cluster`) and platforms
@@ -333,6 +334,62 @@ bond, VLANs, a bridge, systemd-resolved and ufw. Record another host with
 `NAV_RECORD_TARGET=user@host NAV_RECORD_DIR=testdata/<name> go test -run
 TestRecordFixtures ./modules/linux`.
 
+## MikroTik module
+
+Read-only on every path: REST `GET`s, or `print`/`get` commands over SSH.
+The target's `transport` picks the path:
+
+- `api`: the RouterOS v7 REST API (`/rest/...`) over HTTPS. Credentials are
+  `keyring:<name>` or `env:<VAR>` with the target's `user`. RouterOS
+  certificates are usually self-signed, so pin one with
+  `vars.tls_fingerprint` (SHA-256 of the certificate, hex), trust a CA with
+  `vars.tls_ca_file`, or, last resort, `vars.tls_insecure: true`. Plain
+  HTTP needs `vars.rest_scheme: http` and sends the password in clear on
+  every request, so it is never chosen automatically. A device without
+  `/rest` (v6) fails with a hint to use `ssh`.
+- `ssh`: the CLI over the shared SSH pool, for any release. On v7.13+ each
+  menu is read as JSON with `:put [:serialize to=json [<menu> print detail
+  as-value]]` (one-item menus with `get`); older releases, including v6,
+  fall back to `print terse` and `print` key/value output. RouterOS turns
+  off SSH password login for a user as soon as that user has an SSH key
+  (unless `/ip ssh always-allow-password-login=yes`), so use the key.
+
+Menus are read one at a time to keep polling light on production switches.
+`/system/identity` and `/system/resource` are required; every other menu is
+best effort and a missing one is listed under `unavailable`.
+
+| Fact | Source |
+|------|--------|
+| `identity`, `version`, `channel`, `uptime_seconds`, `board`, `cpu`, `memory`, `storage` | `/system/identity`, `/system/resource` |
+| `model`, `serial`, `firmware` | `/system/routerboard` |
+| `health` (temperatures, fans, PSUs) | `/system/health` |
+| `interfaces` (type, MAC, MTU, running, counters, link downs, errors) | `/interface` (+ `print stats-detail` and `/interface ethernet print stats` over SSH) |
+| `bonds`, `bridges`, `bridge_ports` (PVID, STP role, HW offload), `vlans` | `/interface/bonding`, `/interface/bridge`, `/interface/bridge/port`, `/interface/bridge/vlan` |
+| `interface_lists` | `/interface/list`, `/interface/list/member` |
+| `addresses`, `routes`, `default_gateways` | `/ip/address`, `/ip/route` |
+| `discovery`, `neighbors` (MNDP, LLDP, CDP; one entry per neighbour with every protocol that heard it) | `/ip/neighbor/discovery-settings`, `/ip/neighbor` |
+| `bridge_hosts` (FDB), `arp` | `/interface/bridge/host`, `/ip/arp` |
+| `links` | the links this device alone supports, with confidence labels (see [network-discovery.md](network-discovery.md)) |
+
+The module also implements `Mapper` (the same data as
+`topology.Observations`) and `Discoverer` (MikroTik neighbours with an IPv4
+address become proposed switch targets). Checks: `mikrotik.cpu`,
+`mikrotik.memory`, `mikrotik.storage` (free space, `*_warn_pct` /
+`*_fail_pct`), `mikrotik.health` (temperature over `temp_warn_c` 70 /
+`temp_fail_c` 85, PSU or fan state not ok), `mikrotik.firmware`
+(RouterBOARD firmware behind RouterOS), `mikrotik.interface-errors` (errors
+over `if_error_warn_pct` 0.1% of packets), `mikrotik.discovery-on-wan` and
+`mikrotik.loop` (the device hears itself or learns its own MAC on a port).
+CPU load is sampled while nav is logged in, and an SSH session costs a small
+switch CPU, so a brief spike can show as a warning.
+
+Tests replay `modules/mikrotik/testdata/crs328`, recorded from a
+CRS328-24P-4S+ on RouterOS 7.24.2 with MACs, serials and IPv6 addresses
+replaced, through the in-process SSH server and an `httptest` REST server.
+Record another device with `NAV_RECORD_TARGET=user@host
+NAV_RECORD_DIR=testdata/<name> go test -run TestRecordFixtures
+./modules/mikrotik` (print commands only).
+
 ## Concurrency and timeouts
 
 The engine fans out over `targets × modules` with a bounded worker pool
@@ -402,7 +459,7 @@ same diff engine powers plan output.
 | 5 | Linux diagnostic module (collect and check) | done: system, storage, users, network; local and SSH |
 | 6 | CLI with table/JSON/YAML output | scaffolded |
 | 7 | SSH transport with agent and known_hosts | done |
-| 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | next |
+| 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | done: REST (v7) and SSH (v7 JSON, v6 terse); `pkg/topology` observations and link confidence |
 | 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
 | 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks; see [network-discovery.md](network-discovery.md) | planned |
 | 11 | Basic TUI: inventory, check results and map tree views | planned |

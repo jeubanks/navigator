@@ -1,6 +1,10 @@
 # Network discovery and topology mapping
 
-Status: design agreed, including the phase placement below. Nothing here is implemented yet.
+Status: design agreed, including the phase placement below. Implemented so
+far (step 8): the `Mapper` capability, `topology.Observations` and the link
+confidence rules (`topology.Links`) in `pkg/topology`, and the MikroTik
+Mapper. Merge into devices, snapshots, `nav map` and the sweep are not built
+yet.
 
 This document describes how `nav` finds devices on a network, feeds what it
 finds into the inventory, and draws the network as a topology map in the CLI
@@ -151,7 +155,12 @@ type Observations struct {
 ```
 
 Modules translate vendor data into these structs. All graph logic lives in
-`pkg/topology`, so a new vendor only writes a parser.
+`pkg/topology`, so a new vendor only writes a parser. The structs are
+deliberately vendor-neutral, because most sites will be read over SNMP: a
+generic SNMP module fills the same fields from IF-MIB (interfaces),
+BRIDGE/Q-BRIDGE-MIB (FDB, VLANs, PVID), LLDP-MIB (neighbours), IP-MIB (ARP,
+addresses, routes) and ENTITY-MIB (model, serial), with nothing
+MikroTik-specific in the model.
 
 ### Graph model
 
@@ -531,7 +540,7 @@ they show up in `nav check`, reports and the TUI with no special case.
 | `topology.one-sided-neighbor` | (warn) A managed device sees a managed neighbour that does not see it back |
 | `topology.lag-incomplete` | (warn) Some LAG members are down or land on different peers |
 | `topology.new-device` | (warn, opt in) A device appeared since the previous snapshot |
-| `routeros.discovery-on-wan` | (warn) Neighbour discovery is enabled on a WAN interface list |
+| `mikrotik.discovery-on-wan` | (warn) Neighbour discovery is enabled on a WAN interface list (built as a module check) |
 
 A value that is not known on both ends is never reported as a mismatch.
 

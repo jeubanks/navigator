@@ -152,8 +152,8 @@ func (inv *Inventory) validateTransports() error {
 		if t.Port < 0 || t.Port > 65535 {
 			return fmt.Errorf("inventory: target %q has invalid port %d", t.Name, t.Port)
 		}
-		if t.Transport == "ssh" && t.Address == "" {
-			return fmt.Errorf("inventory: target %q uses ssh but has no address", t.Name)
+		if (t.Transport == "ssh" || t.Transport == "api") && t.Address == "" {
+			return fmt.Errorf("inventory: target %q uses %s but has no address", t.Name, t.Transport)
 		}
 	}
 	return nil
