@@ -1,0 +1,12 @@
+{
+"default":{
+  "vrfName":"default",
+  "vrfId":0,
+  "routerId":"192.0.2.10",
+  "tosRoutesOnly":true,
+  "rfc2328Conform":true,
+  "areas":{
+    "0.0.0.0":{"backbone":true,"areaIfTotalCounter":2,"areaIfActiveCounter":2,"nbrFullAdjacentCounter":1,"lsaNumber":9,"lsaRouterNumber":3,"lsaNetworkNumber":2}
+  }
+}
+}

@@ -17,8 +17,11 @@ and connection reuse; the Linux module over local or SSH, collecting OS,
 CPU, packages, services, block devices, filesystems, users and network
 configuration (interfaces, bonds, VLANs, bridges, routes, DNS, firewall,
 listening ports) and checking load, memory, filesystems and failed services;
-table, JSON and YAML output.
-MikroTik and Kubernetes are registered stubs. The TUI, apply, drift and
+table, JSON and YAML output. The MikroTik module reads RouterOS read-only over
+the v7 REST API or SSH (v6 and v7): identity, resources, interfaces, bridges
+and VLANs, addresses, routes, MNDP/LLDP/CDP neighbours, the bridge host table
+and ARP, with health checks and map links labelled by confidence.
+Kubernetes is a registered stub. The TUI, apply, drift and
 reports come later.
 
 ## Quick start

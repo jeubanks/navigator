@@ -78,17 +78,17 @@ func TestInventoryListSelectors(t *testing.T) {
 }
 
 func TestCheckStubsSkip(t *testing.T) {
-	out, err := run(t, "check", "-i", exampleInventory, "-t", "sw-core-1", "-t", "k8s-prod")
+	out, err := run(t, "check", "-i", exampleInventory, "-t", "k8s-prod")
 	if err != nil {
 		t.Fatalf("stub checks should not fail the run: %v", err)
 	}
-	if strings.Count(out, "skip") != 2 {
-		t.Errorf("want two skipped checks:\n%s", out)
+	if strings.Count(out, "skip") != 1 {
+		t.Errorf("want one skipped check:\n%s", out)
 	}
 }
 
 func TestCollectStubExitsTwo(t *testing.T) {
-	_, err := run(t, "collect", "-i", exampleInventory, "-t", "sw-core-1", "-o", "json")
+	_, err := run(t, "collect", "-i", exampleInventory, "-t", "k8s-prod", "-o", "json")
 	var exit *ExitError
 	if !errors.As(err, &exit) || exit.Code != 2 {
 		t.Errorf("want exit code 2, got %v", err)

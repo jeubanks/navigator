@@ -1,8 +1,60 @@
 package linux
 
 import (
+	"encoding/json"
 	"strings"
+
+	"github.com/jeubanks/navigator/pkg/topology"
 )
+
+// mergeBondState adds the LACP state from /proc/net/bonding to the bonds
+// read from ip -d: per bond the LACP partner view, per member whether it
+// is aggregated and the partner it sees.
+func mergeBondState(bonds []map[string]any, lags []topology.LAG) {
+	byName := map[string]topology.LAG{}
+	for _, l := range lags {
+		byName[l.Name] = l
+	}
+	for _, b := range bonds {
+		l, ok := byName[b["name"].(string)]
+		if !ok {
+			continue
+		}
+		if l.MinLinks > 0 {
+			b["min_links"] = l.MinLinks
+		}
+		if l.ActorSystem != "" && l.LACP() {
+			b["actor_system"] = l.ActorSystem
+		}
+		members, _ := b["members"].([]map[string]any)
+		for _, m := range members {
+			for _, lm := range l.Members {
+				if lm.Interface != m["name"] {
+					continue
+				}
+				if lm.Aggregated != nil {
+					m["aggregated"] = *lm.Aggregated
+				}
+				if l.LACP() {
+					m["partner_system"] = lm.PartnerSystem
+					m["partner_key"] = lm.PartnerKey
+					m["actor_key"] = lm.ActorKey
+				}
+			}
+		}
+	}
+}
+
+// toMap turns a struct into generic facts through JSON, so tables can
+// flatten it.
+func toMap(v any) (map[string]any, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	return m, json.Unmarshal(b, &m)
+}
 
 // sudoCommands may run under "sudo -n" when vars.sudo is true, because
 // they need root to show everything. Nothing here changes the host.
@@ -43,7 +95,8 @@ func gatherExtended(r *runner, sudo bool) *extended {
 	cmds := []string{CmdLscpu, CmdVirt, CmdSELinux, CmdTime, CmdSystemState, CmdServices,
 		CmdServicesOnBoot, CmdBlockDevices, CmdDf, CmdDfInodes, CmdMounts, CmdPasswd, CmdLoginDefs,
 		CmdAdminGroups, CmdWho, CmdUnits, CmdAddrs, CmdLinkSpeeds, CmdRoutes4, CmdRoutes6,
-		CmdResolvConf, wrap(CmdListening)}
+		CmdResolvConf, wrap(CmdListening), CmdBonding, CmdVRFs}
+	cmds = append(cmds, routingCommands(units, wrap)...)
 	if c := packageCommand(family); c != "" {
 		cmds = append(cmds, c)
 	}
@@ -169,6 +222,23 @@ func gatherNetwork(r *runner, e *extended, units map[string]bool, wrap func(stri
 	}
 	net["routes"] = routes
 	net["default_gateways"] = defaultGateways(routes)
+
+	if bonds, ok := net["bonds"].([]map[string]any); ok && len(bonds) > 0 {
+		if out, err := r.ok(CmdBonding); err != nil {
+			e.fail("network.bonds.lacp", err)
+		} else {
+			mergeBondState(bonds, parseProcBonding(out))
+		}
+	}
+	var main4 []map[string]any
+	for _, rt := range routes {
+		if rt["family"] == "inet" {
+			main4 = append(main4, rt)
+		}
+	}
+	if m, err := toMap(gatherRouting(r, e, units, wrap, main4)); err == nil {
+		net["routing"] = m
+	}
 
 	if out, err := r.ok(CmdResolvConf); err != nil {
 		e.fail("network.dns", err)

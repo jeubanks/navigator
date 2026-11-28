@@ -1,0 +1,10 @@
+{
+"default":{
+  "vrfName":"default",
+  "vrfId":0,
+  "neighbors":{
+    "192.0.2.1":[{"priority":1,"state":"Full/DR","nbrState":"Full/DR","converged":"Full","role":"DR","upTimeInMsec":263000000,"deadTimeMsecs":35000,"ifaceAddress":"192.0.2.1","ifaceName":"br0:192.0.2.10","areaId":"0.0.0.0","retransmitCounter":0,"requestCounter":0,"dbSummaryCounter":0}],
+    "192.0.2.2":[{"priority":1,"state":"ExStart/Backup","nbrState":"ExStart/Backup","converged":"ExStart","role":"Backup","upTimeInMsec":12000,"deadTimeMsecs":38000,"ifaceAddress":"192.0.2.2","ifaceName":"br0:192.0.2.10","areaId":"0.0.0.0","retransmitCounter":0,"requestCounter":0,"dbSummaryCounter":0}]
+  }
+}
+}
