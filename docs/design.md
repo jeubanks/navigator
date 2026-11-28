@@ -483,7 +483,7 @@ same diff engine powers plan output.
 | 7 | SSH transport with agent and known_hosts | done |
 | 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | done: REST (v7) and SSH (v7 JSON, v6 terse); `pkg/topology` observations and link confidence |
 | 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
-| 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks; see [network-discovery.md](network-discovery.md) | planned |
+| 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks; see [network-discovery.md](network-discovery.md) | in progress: merge, snapshots, Linux `Mapper`, `nav map` and `nav map links` with every format done; topology checks and `nav discover` next |
 | 11 | Basic TUI: inventory, check results and map tree views | planned |
 | 12 | Network sweep (`nav scan`), MNDP listener, crawl with scope, inventory proposals (`nav discover --write`) | planned |
 | 13 | Plan/apply with backup, rollback and audit log | planned |

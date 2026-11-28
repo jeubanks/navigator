@@ -1,9 +1,12 @@
 # Network discovery and topology mapping
 
 Status: design agreed, including the phase placement below. Implemented so
-far (step 8): the `Mapper` capability, `topology.Observations` and the link
-confidence rules (`topology.Links`) in `pkg/topology`, and the MikroTik
-Mapper. Merge into devices, snapshots, `nav map` and the sweep are not built
+far: the `Mapper` capability, `topology.Observations` and the link
+confidence rules (`topology.Links`) in `pkg/topology`; Mappers for MikroTik,
+SNMP and Linux; merge into devices and links (`topology.Build`), the
+snapshot store, and `nav map` / `nav map links` with text, table, JSON,
+YAML, DOT, Mermaid and CSV output (see "What nav map does today" below).
+Topology checks, `nav discover`, `nav map diff` and the sweep are not built
 yet.
 
 This document describes how `nav` finds devices on a network, feeds what it
@@ -236,13 +239,48 @@ original name is kept for display.
 | `assumed` | A host was found by sweep but no switch shows where it is plugged in. It is attached to its subnet's gateway or to a subnet node | dashed | `-.-` with `?` |
 
 FDB inference finds the switch nearest a host by choosing the port where the
-MAC is learned that is not an uplink (an uplink is a port with an LLDP/MNDP
-neighbour that is a switch, or a port with many MACs). A link on a port with
+MAC is learned that is not an uplink (when several switches learn it on edge
+ports, the port with the fewest hosts wins (an uplink is a port with an LLDP/MNDP
+neighbour that is a switch, or a port with many MACs)). A link on a port with
 several unmanaged MACs goes to an "unmanaged segment" node rather than
-pretending the hosts plug in directly.
+pretending the hosts plug in directly. A MAC learned only on an uplink to a
+neighbour nav does not read (an unmanaged switch or an AP heard over LLDP)
+is placed *behind* that neighbour, as an `inferred` link with no port: the
+host is somewhere past it. Managed hosts without LLDP (a Linux box with no
+lldpd) are placed by the same rules from their own MACs.
 
 Bonded ports (RouterOS bonding, Linux bond, LACP) become one `lag` link with
 member links listed.
+
+### What nav map does today
+
+`nav map` (step 10, first part) reads the selected inventory targets live,
+runs every module's `Mapper` (MikroTik over SSH or REST, SNMP, Linux), and
+draws the result. `--save` stores the snapshot and `--from latest` (or
+`--from <file>`) draws a saved one without contacting anything; until
+`nav discover` exists, drawing reads targets by default rather than the
+latest snapshot. Rules beyond the ones above:
+
+- One device read by several targets (switch1 over SSH and over SNMP) is
+  merged by serial, chassis MAC or identity, and lists both targets.
+- A neighbour heard on a VLAN or bridge interface (RouterOS MNDP/CDP on
+  `MGMT_VLAN`) is a `logical` link, dropped when a port-level link to the
+  same device exists. Several logical links to one device become one.
+- Links on members of one LAG fold into a single `lag` link that lists the
+  member pairs.
+- RouterOS sends remote ports as `<bridge>/<port>`; the bridge prefix is
+  removed when the peer is MikroTik or has that bridge.
+- A host's own ARP table is used for addresses, never for links, so a Linux
+  target does not draw a star to every host it has talked to.
+- The root is `--root`, else the device most default routes point at (it
+  is then shown as a router), else the managed device with most links.
+- Text and Mermaid count unmanaged end hosts per device unless `--hosts`;
+  DOT, CSV, the links table and JSON always list every host. The tree uses
+  ASCII when output is not a terminal or with `--ascii`. `~~` marks a
+  logical link.
+- The Linux `Mapper` runs `ip -j -d -s addr`, link speeds, `ip -j neigh`,
+  `ip -j route`, `/proc/net/bonding`, `bridge -j fdb` and
+  `lldpctl -f json0` (under sudo when the target allows it).
 
 ## Data sources
 

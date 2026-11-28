@@ -25,8 +25,14 @@ module reads any vendor's switch or router over SNMP v1, v2c or v3 (GET and
 WALK only) through standard MIBs (IF-MIB, BRIDGE and Q-BRIDGE, LLDP, CDP,
 IP-MIB, IP-FORWARD, BGP4, OSPF, IEEE 802.3ad LAG, ENTITY and HOST-RESOURCES)
 and fills the same map and routing model, so checks and links work the same.
-Kubernetes is a registered stub. The TUI, apply, drift and
-reports come later.
+`nav map` reads all of them (LLDP/CDP/MNDP neighbours, bridge FDB tables,
+ARP, interfaces and bonds, plus `lldpctl`, `ip neigh` and `bridge fdb` on
+Linux) and stitches one topology: switch-to-switch links, LAGs, where hosts
+plug in and what sits behind neighbours nav cannot read, each link labelled
+confirmed, reported, inferred or assumed. It draws a text tree, a links
+table, JSON/YAML, Graphviz DOT, Mermaid or CSV, and can save snapshots.
+Kubernetes is a registered stub. The TUI, apply, drift and reports come
+later.
 
 ## Quick start
 
@@ -36,14 +42,24 @@ make build
 ./bin/nav check                       # no inventory: checks localhost
 ./bin/nav collect -o json
 ./bin/nav inventory list -i examples/inventory.yaml -l site=dc1 --kind switch
+./bin/nav map                         # topology tree of every target
+./bin/nav map -o dot | dot -Tsvg > map.svg
+./bin/nav map -o mermaid --hosts      # paste into Markdown; --hosts lists end hosts
+./bin/nav map links -o csv            # one row per link
+./bin/nav map --save                  # keep a snapshot; later: nav map --from latest
 ```
 
 Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default
-`./navigator.yaml`), `-o/--output table|json|yaml`, `--concurrency`,
+`./navigator.yaml`), `-o/--output table|json|yaml` (`nav map` also takes
+`text`, `dot`, `mermaid` and `csv`), `--concurrency`,
 `--timeout`, `-v`.
 
 Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
-`--kind`, and `-m/--module` for `collect` and `check`.
+`--kind`, and `-m/--module` for `collect`, `check` and `map`. `nav map` adds
+`--root <device>`, `--hosts`, `--ascii`, `--network <name>`, `--save` and
+`--from <file|latest>`. Snapshots live in `$XDG_STATE_HOME/navigator` or
+`~/.local/state/navigator` (`%LocalAppData%\navigator` on Windows;
+`NAVIGATOR_STATE_DIR` overrides).
 
 Exit codes: `0` ok, `1` error, `2` a check failed or a target errored.
 
@@ -72,7 +88,7 @@ targets never inherit credentials from `defaults`:
                                         # snmp_priv_protocol, snmp_priv_credentials
 ```
 
-Root-only facts (firewall rules, socket owners) use sudo when a target sets
+Root-only facts (firewall rules, socket owners, and `lldpctl` for `nav map`) use sudo when a target sets
 `vars.sudo: true` (passwordless sudo) or `become_credentials`: `password`,
 `keyring:<name>`, or `ssh` to reuse the login password. `-K/--ask-become-pass`
 prompts for the sudo password of every selected SSH target.

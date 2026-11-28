@@ -1,0 +1,1 @@
+[{"dst":"10.0.10.1","dev":"ens18","lladdr":"02:00:5e:00:10:01","state":["STALE"]},{"dst":"10.0.10.76","dev":"ens18","lladdr":"02:00:5e:00:10:4c","state":["DELAY"]},{"dst":"10.0.10.99","dev":"ens18","state":["FAILED"]},{"dst":"fe80::1","dev":"ens18","lladdr":"02:00:5e:00:10:01","router":null,"state":["STALE"]}]

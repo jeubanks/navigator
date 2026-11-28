@@ -65,6 +65,9 @@ var fixtureFiles = map[string]string{
 	CmdFRRRouteSummary: "frr-route-summary",
 	CmdBirdProtocols:   "bird-protocols",
 	CmdBirdOSPFNbrs:    "bird-ospf-neighbors",
+	CmdNeigh:           "neigh",
+	CmdBridgeFDB:       "bridge-fdb",
+	CmdLLDP:            "lldp",
 }
 
 // fixtureSudoPassword is the sudo password fixture hosts accept.

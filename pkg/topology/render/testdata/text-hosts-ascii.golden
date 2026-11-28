@@ -1,0 +1,16 @@
+site-a: 12 devices, 8 links (2 confirmed, 2 reported, 3 inferred, 1 assumed)
+
+gw (RB5009UG+S+, 7.16)  10.0.10.1
+`- [ether2] -- [ether1] core (CRS326-24G-2S+, RouterOS 7.16)  10.0.10.2  reported  lldp,mndp
+   |- [ether2] .. unmanaged segment (3 hosts)                            inferred  fdb
+   |  |- 10.0.10.60
+   |  |- 02:00:00:00:06:02
+   |  `- 02:00:00:00:06:03
+   |- [ether3] -- [eth0] ap-lobby (Ruckus)  10.0.10.41                   reported  lldp
+   |  `- .. 02:00:00:00:07:01                                            inferred  fdb
+   |- [sfp1] -- [sfp1] leaf (CRS309-1G-8S+, RouterOS 7.15)               confirmed lldp
+   |  |- [bond-srv1] == [bond0] srv1 (Debian GNU/Linux 12)  10.0.10.20   confirmed lldp
+   |  `- [sfp4] .. linux-test (Rocky Linux 10.3)  10.0.10.87             inferred  fdb
+   `- [vlan10] ?? 10.0.10.77                                             assumed   arp
+
+-- link  == LAG  .. inferred (FDB)  ~~ heard on a VLAN interface  ?? assumed (ARP only)

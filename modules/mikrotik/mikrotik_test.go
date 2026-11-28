@@ -160,8 +160,13 @@ func TestLinksCRS328(t *testing.T) {
 	d := parse(&snapshot{data: loadFixture(t, crs328)})
 	links := topology.Links([]*topology.Observations{d.observations("switch1", time.Time{})})
 	count := map[topology.Confidence]int{}
+	behind := 0
 	var seg *topology.Link
 	for i, l := range links {
+		if l.A.Interface == "" && l.Confidence == topology.Inferred {
+			behind++ // learned on an uplink to a neighbour nav does not read
+			continue
+		}
 		count[l.Confidence]++
 		if l.Kind == topology.LinkSegment {
 			seg = &links[i]
@@ -170,9 +175,10 @@ func TestLinksCRS328(t *testing.T) {
 			t.Errorf("FDB link on the router uplink: %+v", l)
 		}
 	}
-	// Six neighbours, nine edge ports from the FDB, three hosts only in ARP.
-	if count[topology.Reported] != 6 || count[topology.Inferred] != 9 || count[topology.Assumed] != 3 || count[topology.Confirmed] != 0 {
-		t.Errorf("confidence counts = %v", count)
+	// Six neighbours, nine edge ports from the FDB, 44 hosts behind the
+	// neighbours (two of them also in ARP) and one host only in ARP.
+	if count[topology.Reported] != 6 || count[topology.Inferred] != 9 || behind != 44 || count[topology.Assumed] != 1 || count[topology.Confirmed] != 0 {
+		t.Errorf("confidence counts = %v, %d behind neighbours", count, behind)
 	}
 	if seg == nil || seg.A.Interface != "ether2" || len(seg.Hosts) != 2 {
 		t.Errorf("segment = %+v", seg)
