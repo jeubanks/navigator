@@ -697,3 +697,4 @@ on drift. The same comparison will power plan output.
 | 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view, per-site SSH known_hosts (`nav known-hosts`). Not yet: reports |
 | 15 | goreleaser, completions, docs | planned |
 | 16 | Container analysis: runtime APIs over SSH, the push-and-run collector, container checks; see [remote-collector.md](remote-collector.md) | in progress: C1 done (`modules/container`: Docker and Podman over forwarded sockets or the CLI, 13 checks). Next: the collector (C2) |
+| 17 | NFS and SMB diagnostics: client mounts, NFS servers, CIFS and Samba, cross-target joins; see [network-storage.md](network-storage.md) | designed |

@@ -50,6 +50,9 @@ leaving anything behind. Most of this document is about that.
 - [Security review notes](#security-review-notes)
 - [Rejected options](#rejected-options)
 - [Phased implementation plan](#phased-implementation-plan)
+
+NFS and SMB diagnostics, which use the collector for mount namespaces and
+safe probes, have their own design: [network-storage.md](network-storage.md).
 - [Open questions for John](#open-questions-for-john)
 
 ## Goals and non-goals
