@@ -73,7 +73,7 @@ func (m *Module) load(ctx context.Context, env *module.Env) (*device, *snapshot,
 	if err != nil {
 		return nil, nil, err
 	}
-	s, err := read(ctx, src)
+	s, err := read(ctx, src, int(varFloat(env.Target, "max_routes", defaultMaxRoutes)))
 	if err != nil {
 		return nil, nil, err
 	}

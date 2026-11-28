@@ -72,6 +72,18 @@ const (
 	pNeighbor    = "/ip/neighbor"
 	pDiscovery   = "/ip/neighbor/discovery-settings"
 
+	pRoutingTable = "/routing/table"
+	pVRF          = "/ip/vrf"
+	pRoute6       = "/ipv6/route"
+	pBGPConn      = "/routing/bgp/connection" // v7
+	pBGPSession   = "/routing/bgp/session"    // v7
+	pBGPPeer      = "/routing/bgp/peer"       // v6
+	pOSPFInst     = "/routing/ospf/instance"
+	pOSPFArea     = "/routing/ospf/area"
+	pOSPFIface    = "/routing/ospf/interface"
+	pOSPFNbr      = "/routing/ospf/neighbor"
+	pOSPFLSA      = "/routing/ospf/lsa"
+
 	// Counters the CLI prints separately; REST /interface already has them.
 	pIfStats  = "/interface/stats"
 	pEthStats = "/interface/ethernet/stats"
@@ -79,10 +91,38 @@ const (
 
 var requiredPaths = []string{pIdentity, pResource}
 
+// optionalPaths are read in order after the required ones. The routes
+// come last (see read), once the BGP prefix counts say how big they are.
 var optionalPaths = []string{
 	pRouterboard, pHealth, pInterface, pEthernet, pBonding, pBridge, pBridgePort,
-	pBridgeVLAN, pBridgeHost, pVLAN, pIfList, pIfListMem, pAddress, pRoute, pARP,
+	pBridgeVLAN, pBridgeHost, pVLAN, pIfList, pIfListMem, pAddress, pARP,
 	pNeighbor, pDiscovery, pIfStats, pEthStats,
+	pRoutingTable, pVRF, pBGPConn, pBGPSession, pBGPPeer,
+	pOSPFInst, pOSPFArea, pOSPFIface, pOSPFNbr, pOSPFLSA,
+}
+
+// routePaths are read last.
+var routePaths = []string{pRoute, pRoute6}
+
+// versionPaths exist on only one of v6 and v7 (or need the routing
+// package), so their absence is not worth reporting.
+var versionPaths = map[string]bool{
+	pRoutingTable: true, pVRF: true, pBGPConn: true, pBGPSession: true, pBGPPeer: true,
+	pOSPFInst: true, pOSPFArea: true, pOSPFIface: true, pOSPFNbr: true, pOSPFLSA: true,
+	pRoute6: true,
+}
+
+// noBGP is the query suffix that leaves BGP routes out of a route menu.
+const noBGP = "?bgp=false"
+
+// defaultMaxRoutes is how many BGP prefixes a device may hold before nav
+// stops reading BGP routes (vars.max_routes), so a full-table router is
+// not asked for a million routes.
+const defaultMaxRoutes = 20000
+
+// bondMonitor is implemented by sources that can read LACP member state.
+type bondMonitor interface {
+	monitorBond(ctx context.Context, bond string) ([]record, error)
 }
 
 // errSkip means the source has no separate call for a menu, because
@@ -94,6 +134,7 @@ type snapshot struct {
 	via         string
 	data        map[string][]record
 	unavailable map[string]string
+	bondMembers map[string][]record // bond name to monitor-slaves output
 }
 
 func (s *snapshot) one(path string) record {
@@ -106,8 +147,8 @@ func (s *snapshot) one(path string) record {
 // read fetches every menu one at a time, so polling a production switch
 // stays light. The required menus must succeed; the rest are best effort
 // and their failures are recorded under unavailable.
-func read(ctx context.Context, src source) (*snapshot, error) {
-	s := &snapshot{via: src.name(), data: map[string][]record{}, unavailable: map[string]string{}}
+func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
+	s := &snapshot{via: src.name(), data: map[string][]record{}, unavailable: map[string]string{}, bondMembers: map[string][]record{}}
 	for _, p := range requiredPaths {
 		rs, err := src.get(ctx, p)
 		if err != nil {
@@ -124,12 +165,52 @@ func read(ctx context.Context, src source) (*snapshot, error) {
 			continue
 		}
 		if err != nil {
-			s.unavailable[p] = err.Error()
+			if !(versionPaths[p] && errors.Is(err, errNotFound)) {
+				s.unavailable[p] = err.Error()
+			}
+			continue
+		}
+		s.data[p] = rs
+	}
+	if mon, ok := src.(bondMonitor); ok {
+		for _, b := range s.data[pBonding] {
+			name := b["name"]
+			rs, err := mon.monitorBond(ctx, name)
+			if err != nil {
+				s.unavailable[pBonding+"/monitor-slaves "+name] = err.Error()
+				continue
+			}
+			s.bondMembers[name] = rs
+		}
+	}
+	prefixes := bgpPrefixTotal(s)
+	for _, p := range routePaths {
+		q := p
+		if prefixes > int64(maxRoutes) {
+			q = p + noBGP
+			s.unavailable[p+" bgp"] = fmt.Sprintf("BGP routes left out: %d prefixes is over vars.max_routes %d", prefixes, maxRoutes)
+		}
+		rs, err := src.get(ctx, q)
+		if err != nil {
+			if !(versionPaths[p] && errors.Is(err, errNotFound)) {
+				s.unavailable[p] = err.Error()
+			}
 			continue
 		}
 		s.data[p] = rs
 	}
 	return s, nil
+}
+
+// bgpPrefixTotal adds up the prefixes every BGP session has received.
+func bgpPrefixTotal(s *snapshot) int64 {
+	var n int64
+	for _, p := range []string{pBGPSession, pBGPPeer} {
+		for _, r := range s.data[p] {
+			n += r.int64("prefix-count")
+		}
+	}
+	return n
 }
 
 // decodeRecords turns a REST or :serialize JSON body (an array of objects,

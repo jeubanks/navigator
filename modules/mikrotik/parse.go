@@ -33,7 +33,7 @@ type device struct {
 	Health   []healthFact `json:"health,omitempty"`
 
 	Interfaces     []ifaceFact         `json:"interfaces,omitempty"`
-	Bonds          []bondFact          `json:"bonds,omitempty"`
+	Bonds          []topology.LAG      `json:"bonds,omitempty"`
 	Bridges        []bridgeFact        `json:"bridges,omitempty"`
 	BridgePorts    []portFact          `json:"bridge_ports,omitempty"`
 	VLANs          []topology.VLAN     `json:"vlans,omitempty"`
@@ -42,6 +42,7 @@ type device struct {
 	Addresses       []topology.Address `json:"addresses,omitempty"`
 	Routes          []topology.Route   `json:"routes,omitempty"`
 	DefaultGateways []string           `json:"default_gateways,omitempty"`
+	Routing         *topology.Routing  `json:"routing,omitempty"`
 
 	Discovery *discoveryFact      `json:"discovery,omitempty"`
 	Neighbors []topology.Neighbor `json:"neighbors,omitempty"`
@@ -110,12 +111,6 @@ type ifaceFact struct {
 	SpeedSetting    string `json:"speed_setting,omitempty"`
 	Parent          string `json:"parent,omitempty"`
 	VLANID          int    `json:"vlan_id,omitempty"`
-}
-
-type bondFact struct {
-	Name    string   `json:"name"`
-	Mode    string   `json:"mode,omitempty"`
-	Members []string `json:"members"`
 }
 
 type bridgeFact struct {
@@ -196,6 +191,7 @@ func parse(s *snapshot) *device {
 		d.Addresses = append(d.Addresses, topology.Address{Address: a["address"], Network: a["network"], Interface: a["interface"], Dynamic: a.bool("dynamic")})
 	}
 	parseRoutes(s, d)
+	d.Routing = parseRouting(s, d)
 
 	if ds, ok := s.data[pDiscovery]; ok && len(ds) > 0 {
 		r := ds[0]
@@ -277,9 +273,53 @@ func parseInterfaces(s *snapshot, d *device) {
 		}
 		d.Interfaces = append(d.Interfaces, f)
 	}
-	for _, b := range s.data[pBonding] {
-		d.Bonds = append(d.Bonds, bondFact{Name: b["name"], Mode: b["mode"], Members: firstList(b, "slaves", "ports")})
+	running := map[string]bool{}
+	for _, i := range d.Interfaces {
+		running[i.Name] = i.Running
 	}
+	for _, b := range s.data[pBonding] {
+		d.Bonds = append(d.Bonds, parseBond(b, s.bondMembers[b["name"]], running))
+	}
+}
+
+// parseBond builds a LAG from /interface/bonding and, when it was read,
+// "monitor-slaves" (v7), which gives each member's LACP state.
+func parseBond(b record, mon []record, running map[string]bool) topology.LAG {
+	l := topology.LAG{
+		Name: b["name"], Mode: b["mode"], HashPolicy: b["transmit-hash-policy"], MinLinks: b.int("min-links"),
+	}
+	switch b["lacp-rate"] {
+	case "30secs":
+		l.LACPRate = "slow"
+	case "1sec":
+		l.LACPRate = "fast"
+	default:
+		l.LACPRate = b["lacp-rate"]
+	}
+	if !l.LACP() {
+		l.LACPRate = ""
+	}
+	byIf := map[string]record{}
+	for _, m := range mon {
+		byIf[firstNonEmpty(m["interface"], m["slave"], m["name"])] = m
+	}
+	for _, name := range firstList(b, "slaves", "ports") {
+		m := topology.LAGMember{Interface: name, LinkUp: running[name]}
+		if r, ok := byIf[name]; ok {
+			if v, ok := r["active"]; ok {
+				a := v == "true" || v == "yes"
+				m.Aggregated = &a
+			}
+			m.PartnerSystem = firstNonEmpty(r["partner-sys-id"], r["partner-system-id"], r["lacp-partner-system-id"])
+			m.PartnerKey = firstInt(r["partner-key"], r["partner-oper-key"])
+			m.ActorKey = firstInt(r["actor-key"], r["lacp-key"], r["actor-oper-key"])
+			if l.ActorSystem == "" {
+				l.ActorSystem = firstNonEmpty(r["actor-sys-id"], r["lacp-system-id"], r["actor-system-id"])
+			}
+		}
+		l.Members = append(l.Members, m)
+	}
+	return l
 }
 
 func parseBridges(s *snapshot, d *device) {
@@ -313,14 +353,21 @@ func parseBridges(s *snapshot, d *device) {
 }
 
 func parseRoutes(s *snapshot, d *device) {
-	for _, r := range s.data[pRoute] {
+	for _, r := range append(append([]record{}, s.data[pRoute]...), s.data[pRoute6]...) {
 		if r.bool("disabled") {
 			continue
 		}
+		gws := r.list("gateway")
 		gw := r["gateway"]
+		if len(gws) > 1 {
+			gw = gws[0]
+		} else {
+			gws = nil
+		}
 		rt := topology.Route{
-			Destination: r["dst-address"], Gateway: gw, Interface: routeInterface(r),
-			Distance: r.int("distance"), Active: r.bool("active"), Connected: r.bool("connect"), Table: r["routing-table"],
+			Destination: r["dst-address"], Gateway: gw, Gateways: gws, Interface: routeInterface(r),
+			Distance: r.int("distance"), Active: r.bool("active"), Connected: r.bool("connect"),
+			ECMP: r.bool("ecmp") || len(gws) > 1, Protocol: routeProtocol(r), Table: firstNonEmpty(r["routing-table"], "main"),
 		}
 		if rt.Connected && rt.Interface == "" {
 			rt.Interface = gw
@@ -336,6 +383,19 @@ func parseRoutes(s *snapshot, d *device) {
 			}
 		}
 	}
+}
+
+// routeProtocol names where a route came from, from its flag properties.
+func routeProtocol(r record) string {
+	for _, p := range []string{"connect", "static", "bgp", "ospf", "rip", "dhcp", "vpn", "modem", "slaac", "copy"} {
+		if r.bool(p) {
+			return p
+		}
+	}
+	if r.bool("dynamic") {
+		return "dynamic"
+	}
+	return ""
 }
 
 // routeInterface finds the outgoing interface: immediate-gw is
@@ -550,6 +610,8 @@ func (d *device) observations(source string, seen time.Time) *topology.Observati
 		ARP:       d.ARP,
 		VLANs:     d.VLANs,
 		Routes:    d.Routes,
+		LAGs:      d.Bonds,
+		Routing:   d.Routing,
 	}
 	if o.Device.Name == "" {
 		o.Device.Name = source
@@ -560,7 +622,9 @@ func (d *device) observations(source string, seen time.Time) *topology.Observati
 	}
 	bonds := map[string][]string{}
 	for _, b := range d.Bonds {
-		bonds[b.Name] = b.Members
+		for _, m := range b.Members {
+			bonds[b.Name] = append(bonds[b.Name], m.Interface)
+		}
 	}
 	for _, f := range d.Interfaces {
 		i := topology.Interface{

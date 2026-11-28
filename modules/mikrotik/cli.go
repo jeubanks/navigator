@@ -32,6 +32,7 @@ var singletons = map[string]bool{
 // menu turns a REST path into CLI words: /interface/bridge/host becomes
 // "/interface bridge host", which v6 and v7 both accept.
 func menu(path string) string {
+	path, _, _ = strings.Cut(path, "?")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	return "/" + strings.Join(parts, " ")
 }
@@ -47,7 +48,15 @@ func jsonCommand(path string) string {
 	if singletons[path] {
 		return ":put [:serialize to=json [" + menu(path) + " get]]"
 	}
-	return ":put [:serialize to=json [" + menu(path) + " print detail as-value]]"
+	return ":put [:serialize to=json [" + menu(path) + " print detail as-value" + where(path) + "]]"
+}
+
+// where turns a path's query into a CLI filter.
+func where(path string) string {
+	if strings.HasSuffix(path, noBGP) {
+		return " where !bgp"
+	}
+	return ""
 }
 
 // terseCommand is the v6 command for path.
@@ -61,7 +70,33 @@ func terseCommand(path string) string {
 	if singletons[path] || path == pHealth {
 		return menu(path) + " print without-paging"
 	}
-	return menu(path) + " print terse without-paging"
+	return menu(path) + " print terse without-paging" + where(path)
+}
+
+// bondCommand reads the LACP state of a bond's members (v7 JSON only).
+func bondCommand(bond string) string {
+	return `:put [:serialize to=json [/interface bonding monitor-slaves bond="` + quoteCLI(bond) + `" once as-value]]`
+}
+
+// quoteCLI escapes a string for a double-quoted RouterOS CLI value.
+func quoteCLI(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`).Replace(s)
+}
+
+// monitorBond implements bondMonitor. It needs v7 JSON output.
+func (c *cliSource) monitorBond(ctx context.Context, bond string) ([]record, error) {
+	c.detect(ctx)
+	if c.terse {
+		return nil, errors.New("LACP member state needs RouterOS v7.13 or later")
+	}
+	out, err := c.run(ctx, bondCommand(bond))
+	if err != nil {
+		return nil, err
+	}
+	if e := cliError(out); e != nil {
+		return nil, e
+	}
+	return decodeRecords([]byte(strings.TrimSpace(out)))
 }
 
 // cliError reports RouterOS console errors, which arrive on stdout with

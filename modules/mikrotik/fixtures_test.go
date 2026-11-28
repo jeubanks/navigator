@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jeubanks/navigator/pkg/inventory"
@@ -14,7 +15,7 @@ import (
 )
 
 // allPaths is every menu the module reads.
-var allPaths = append(append([]string{}, requiredPaths...), optionalPaths...)
+var allPaths = slices.Concat(requiredPaths, optionalPaths, routePaths)
 
 // loadFixture reads a testdata device directory into records per menu. A
 // menu without a file is missing on that device.

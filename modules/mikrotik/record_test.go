@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,7 +45,7 @@ func TestRecordFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	sc := newScrubber()
-	for _, p := range append(append([]string{}, requiredPaths...), optionalPaths...) {
+	for _, p := range slices.Concat(requiredPaths, optionalPaths, routePaths) {
 		res, err := tr.Run(ctx, jsonCommand(p))
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)

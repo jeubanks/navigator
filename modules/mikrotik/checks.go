@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/netcheck"
 	"github.com/jeubanks/navigator/pkg/topology"
 )
 
@@ -40,6 +41,9 @@ func (m *Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResu
 		checkInterfaceErrors(d, varFloat(t, "if_error_warn_pct", defaultIfErrorWarnPct)),
 		checkDiscoveryOnWAN(d),
 		checkLoop(d),
+		netcheck.BGP("mikrotik.bgp", d.routing().BGP),
+		netcheck.OSPF("mikrotik.ospf", d.routing().OSPF),
+		netcheck.LAGs("mikrotik.bonds", d.Bonds),
 	}
 	for i := range out {
 		out[i].Module, out[i].Target = "mikrotik", t.Name
@@ -247,4 +251,12 @@ func human(b int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f%ciB", float64(b)/float64(div), "KMGTPE"[exp])
+}
+
+// routing returns the routing state, empty when there is none.
+func (d *device) routing() *topology.Routing {
+	if d.Routing == nil {
+		return &topology.Routing{}
+	}
+	return d.Routing
 }

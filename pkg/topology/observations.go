@@ -23,6 +23,8 @@ type Observations struct {
 	ARP        []ARPEntry  `json:"arp,omitempty" yaml:"arp,omitempty"`
 	VLANs      []VLAN      `json:"vlans,omitempty" yaml:"vlans,omitempty"`
 	Routes     []Route     `json:"routes,omitempty" yaml:"routes,omitempty"`
+	LAGs       []LAG       `json:"lags,omitempty" yaml:"lags,omitempty"`
+	Routing    *Routing    `json:"routing,omitempty" yaml:"routing,omitempty"`
 }
 
 // DeviceInfo identifies the observing device.
@@ -130,10 +132,17 @@ type Route struct {
 	Destination string `json:"destination" yaml:"destination"`
 	Gateway     string `json:"gateway,omitempty" yaml:"gateway,omitempty"`
 	Interface   string `json:"interface,omitempty" yaml:"interface,omitempty"`
-	Distance    int    `json:"distance,omitempty" yaml:"distance,omitempty"`
-	Active      bool   `json:"active" yaml:"active"`
-	Connected   bool   `json:"connected,omitempty" yaml:"connected,omitempty"`
-	Table       string `json:"table,omitempty" yaml:"table,omitempty"`
+	// Gateways lists every next hop of an ECMP route.
+	Gateways  []string `json:"gateways,omitempty" yaml:"gateways,omitempty"`
+	Distance  int      `json:"distance,omitempty" yaml:"distance,omitempty"`
+	Active    bool     `json:"active" yaml:"active"`
+	ECMP      bool     `json:"ecmp,omitempty" yaml:"ecmp,omitempty"`
+	Connected bool     `json:"connected,omitempty" yaml:"connected,omitempty"`
+	// Protocol is where the route came from: connect, static, bgp, ospf,
+	// rip, dhcp, kernel...
+	Protocol string `json:"protocol,omitempty" yaml:"protocol,omitempty"`
+	Table    string `json:"table,omitempty" yaml:"table,omitempty"`
+	VRF      string `json:"vrf,omitempty" yaml:"vrf,omitempty"`
 }
 
 // Default reports whether r is a default route.

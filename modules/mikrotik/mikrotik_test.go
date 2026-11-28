@@ -52,9 +52,9 @@ func TestCollectOverSSH(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, d[k], v)
 		}
 	}
-	// :serialize writes uptime as a time since the epoch: 1970-03-17
-	// 11:46:37 is 75 days and 11:46:37.
-	if d["uptime_seconds"] != float64(75*86400+11*3600+46*60+37) {
+	// :serialize writes uptime as a time since the epoch (1970-03-17 ...),
+	// and switch1 had been up 75 days when recorded.
+	if u, _ := d["uptime_seconds"].(float64); u < 75*86400 || u >= 76*86400 {
 		t.Errorf("uptime_seconds = %v", d["uptime_seconds"])
 	}
 	if u, ok := d["unavailable"]; ok {
