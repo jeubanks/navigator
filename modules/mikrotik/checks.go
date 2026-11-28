@@ -177,12 +177,10 @@ func checkDiscoveryOnWAN(d *device) module.CheckResult {
 	}
 	list := d.Discovery.InterfaceList
 	var exposed []string
-	switch {
-	case list == "all":
+	switch list {
+	case "all", "WAN":
 		exposed = wan
-	case list == "none" || list == "":
-	case list == "WAN":
-		exposed = wan
+	case "none", "":
 	default:
 		for _, w := range wan {
 			if slices.Contains(d.InterfaceLists[list], w) {

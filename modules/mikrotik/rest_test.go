@@ -148,7 +148,7 @@ func TestRESTOnV6(t *testing.T) {
 func TestRESTPlainHTTPOptIn(t *testing.T) {
 	fakeKeyring(t, "s3cret")
 	tg := inventory.Target{Name: "sw", Transport: "api", Address: "192.0.2.1", User: "nav", Credentials: "keyring:sw"}
-	s, err := newRESTSource(tg, restTimeout)
+	s, err := newRESTSource(tg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,11 +156,11 @@ func TestRESTPlainHTTPOptIn(t *testing.T) {
 		t.Errorf("default base = %s", s.base)
 	}
 	tg.Vars = map[string]any{"rest_scheme": "http"}
-	if s, _ = newRESTSource(tg, restTimeout); s.base != "http://192.0.2.1:80/rest" {
+	if s, _ = newRESTSource(tg); s.base != "http://192.0.2.1:80/rest" {
 		t.Errorf("http base = %s", s.base)
 	}
 	tg.Vars = map[string]any{"rest_scheme": "ftp"}
-	if _, err := newRESTSource(tg, restTimeout); err == nil {
+	if _, err := newRESTSource(tg); err == nil {
 		t.Error("ftp scheme accepted")
 	}
 }

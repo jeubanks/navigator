@@ -165,7 +165,7 @@ func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
 			continue
 		}
 		if err != nil {
-			if !(versionPaths[p] && errors.Is(err, errNotFound)) {
+			if worthReporting(p, err) {
 				s.unavailable[p] = err.Error()
 			}
 			continue
@@ -192,7 +192,7 @@ func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
 		}
 		rs, err := src.get(ctx, q)
 		if err != nil {
-			if !(versionPaths[p] && errors.Is(err, errNotFound)) {
+			if worthReporting(p, err) {
 				s.unavailable[p] = err.Error()
 			}
 			continue
@@ -200,6 +200,12 @@ func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
 		s.data[p] = rs
 	}
 	return s, nil
+}
+
+// worthReporting is false for a menu that exists on only some releases and
+// is missing here.
+func worthReporting(path string, err error) bool {
+	return !versionPaths[path] || !errors.Is(err, errNotFound)
 }
 
 // bgpPrefixTotal adds up the prefixes every BGP session has received.

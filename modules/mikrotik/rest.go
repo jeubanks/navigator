@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/transport"
@@ -60,7 +59,8 @@ func restOptionsFrom(t inventory.Target) (restOptions, error) {
 
 // newRESTSource builds a client for t. Credentials come from the keyring or
 // an environment variable, never the inventory.
-func newRESTSource(t inventory.Target, timeout time.Duration) (*restSource, error) {
+func newRESTSource(t inventory.Target) (*restSource, error) {
+	const timeout = restTimeout
 	if t.Address == "" {
 		return nil, errors.New("rest: target has no address")
 	}

@@ -66,10 +66,11 @@ func cliHandler(t testing.TB, dir string) (sshtest.Handler, *[]string) {
 	}, &seen
 }
 
-// sshEnv serves dir over an in-process SSH server and returns an Env for a
-// switch target that uses it.
-func sshEnv(t *testing.T, dir string) (*module.Env, *[]string) {
+// sshEnv serves the switch1 recording over an in-process SSH server and
+// returns an Env for a switch target that uses it.
+func sshEnv(t *testing.T) (*module.Env, *[]string) {
 	t.Helper()
+	dir := crs328
 	tmp := t.TempDir()
 	key := sshtest.NewKey(t)
 	h, seen := cliHandler(t, dir)

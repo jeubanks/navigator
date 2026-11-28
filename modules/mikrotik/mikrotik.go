@@ -55,7 +55,7 @@ const restTimeout = 10 * time.Second
 func open(ctx context.Context, env *module.Env) (source, error) {
 	switch env.Target.Transport {
 	case "api", "rest":
-		return newRESTSource(env.Target, restTimeout)
+		return newRESTSource(env.Target)
 	case "ssh":
 		tr, err := env.Transport(ctx)
 		if err != nil {

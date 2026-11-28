@@ -37,7 +37,7 @@ func TestInfo(t *testing.T) {
 // TestCollectOverSSH replays switch1 (a CRS328-24P-4S+ on RouterOS 7.24.2)
 // through the in-process SSH server.
 func TestCollectOverSSH(t *testing.T) {
-	env, seen := sshEnv(t, crs328)
+	env, seen := sshEnv(t)
 	f, err := fixedModule().Collect(context.Background(), env)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestCollectOverSSH(t *testing.T) {
 	}
 	// Every command is a read-only print or get.
 	for _, c := range *seen {
-		if !strings.HasPrefix(c, ":put [:serialize to=json [/") || !(strings.Contains(c, " print ") || strings.HasSuffix(c, " get]]")) {
+		if !strings.HasPrefix(c, ":put [:serialize to=json [/") || (!strings.Contains(c, " print ") && !strings.HasSuffix(c, " get]]")) {
 			t.Errorf("command is not a print or get: %q", c)
 		}
 	}
@@ -180,7 +180,7 @@ func TestLinksCRS328(t *testing.T) {
 }
 
 func TestCheckCRS328(t *testing.T) {
-	env, _ := sshEnv(t, crs328)
+	env, _ := sshEnv(t)
 	checks, err := fixedModule().Check(context.Background(), env)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +210,7 @@ func TestCheckCRS328(t *testing.T) {
 }
 
 func TestMapAndDiscover(t *testing.T) {
-	env, _ := sshEnv(t, crs328)
+	env, _ := sshEnv(t)
 	obs, err := fixedModule().Map(context.Background(), env)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestMapAndDiscover(t *testing.T) {
 	if len(obs.Interfaces) != 32 || len(obs.FDB) != 109 || len(obs.Neighbors) != 6 {
 		t.Errorf("observations: %d interfaces, %d fdb, %d neighbors", len(obs.Interfaces), len(obs.FDB), len(obs.Neighbors))
 	}
-	env2, _ := sshEnv(t, crs328)
+	env2, _ := sshEnv(t)
 	targets, err := fixedModule().Discover(context.Background(), env2)
 	if err != nil {
 		t.Fatal(err)
