@@ -109,7 +109,11 @@ func TestLinks(t *testing.T) {
 	if len(arp) != 1 || arp[0].Confidence != Assumed || arp[0].B.Address != "10.0.0.60" {
 		t.Errorf("core vlan10 = %+v", arp)
 	}
-	if len(links) != 5 {
+	behind := find("ap-1", "")
+	if len(behind) != 1 || behind[0].B.MAC != "02:00:00:00:07:01" || behind[0].Confidence != Inferred {
+		t.Errorf("host behind the AP = %+v", behind)
+	}
+	if len(links) != 6 {
 		t.Errorf("%d links: %+v", len(links), links)
 	}
 }

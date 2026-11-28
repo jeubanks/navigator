@@ -25,6 +25,9 @@ type Observations struct {
 	Routes     []Route     `json:"routes,omitempty" yaml:"routes,omitempty"`
 	LAGs       []LAG       `json:"lags,omitempty" yaml:"lags,omitempty"`
 	Routing    *Routing    `json:"routing,omitempty" yaml:"routing,omitempty"`
+	// Notes say why a table is missing when the fix is the user's, for
+	// example a command that needs sudo. nav map shows them as warnings.
+	Notes []string `json:"notes,omitempty" yaml:"notes,omitempty"`
 }
 
 // DeviceInfo identifies the observing device.

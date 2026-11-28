@@ -1,0 +1,1 @@
+[{"mac":"01:00:5e:00:00:01","ifname":"ens18","flags":["self"],"state":"permanent"},{"mac":"33:33:00:00:00:01","ifname":"ens18","flags":["self"],"state":"permanent"},{"mac":"33:33:ff:12:34:56","ifname":"ens18","flags":["self"],"state":"permanent"}]

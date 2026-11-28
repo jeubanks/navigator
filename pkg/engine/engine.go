@@ -16,6 +16,7 @@ import (
 
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/transport"
 )
 
@@ -26,6 +27,7 @@ type Operation string
 const (
 	OpCollect Operation = "collect"
 	OpCheck   Operation = "check"
+	OpMap     Operation = "map"
 )
 
 // Options configure a run.
@@ -42,12 +44,14 @@ type Options struct {
 
 // Result is the outcome of one module on one target.
 type Result struct {
-	Target   string               `json:"target" yaml:"target"`
-	Module   string               `json:"module" yaml:"module"`
-	Facts    *module.Facts        `json:"facts,omitempty" yaml:"facts,omitempty"`
-	Checks   []module.CheckResult `json:"checks,omitempty" yaml:"checks,omitempty"`
-	Error    string               `json:"error,omitempty" yaml:"error,omitempty"`
-	Duration time.Duration        `json:"duration" yaml:"duration"`
+	Target string               `json:"target" yaml:"target"`
+	Module string               `json:"module" yaml:"module"`
+	Facts  *module.Facts        `json:"facts,omitempty" yaml:"facts,omitempty"`
+	Checks []module.CheckResult `json:"checks,omitempty" yaml:"checks,omitempty"`
+	// Observations are what a Mapper saw (OpMap).
+	Observations *topology.Observations `json:"observations,omitempty" yaml:"observations,omitempty"`
+	Error        string                 `json:"error,omitempty" yaml:"error,omitempty"`
+	Duration     time.Duration          `json:"duration" yaml:"duration"`
 }
 
 // Engine runs registered modules against targets.
@@ -175,6 +179,22 @@ func (e *Engine) runModule(ctx context.Context, op Operation, m module.Module, e
 			checks[i].Module, checks[i].Target = r.Module, r.Target
 		}
 		r.Checks = checks
+		return err
+	case OpMap:
+		mp, ok := m.(module.Mapper)
+		if !ok {
+			return errSkip
+		}
+		o, err := mp.Map(ctx, env)
+		if o != nil {
+			if o.Source == "" {
+				o.Source = r.Target
+			}
+			if o.Seen.IsZero() {
+				o.Seen = time.Now().UTC()
+			}
+		}
+		r.Observations = o
 		return err
 	default:
 		return fmt.Errorf("unknown operation %q", op)

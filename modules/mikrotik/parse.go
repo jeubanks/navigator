@@ -425,7 +425,7 @@ func parseNeighbors(s *snapshot, d *device) {
 			Identity:        r["identity"],
 			RemoteInterface: remotePort(r["interface-name"], r["platform"]),
 			Address:         firstNonEmpty(r["address4"], ipv4Only(r["address"])),
-			Address6:        firstNonEmpty(r["address6"], ipv6Only(r["address"]), r["ipv6"]),
+			Address6:        firstNonEmpty(r["address6"], ipv6Only(r["address"])), // "ipv6" is a yes/no flag, not an address
 			MAC:             topology.NormalizeMAC(r["mac-address"]),
 			Platform:        r["platform"],
 			Version:         r["version"],

@@ -3,6 +3,11 @@
 # when credentials is empty, "agent" for agent only, "file:<key path>",
 # "password" to prompt on the terminal, or "keyring:<name>" for a password
 # stored with: nav keyring set <name>.
+#
+# nav map needs no settings here: it maps the selected targets with their
+# modules (MikroTik, SNMP, Linux). Its options are flags: --root, --hosts,
+# --ascii, --network, --save, --from <file|latest>, -o text|table|json|
+# yaml|dot|mermaid|csv.
 defaults:
   transport: ssh
   user: admin
@@ -29,8 +34,9 @@ targets:
     vars:
       mem_warn_pct: 15
       fs_warn_pct: 80
-      # Read firewall rules and socket owners with "sudo -n" (needs
-      # passwordless sudo for firewall-cmd/ufw/nft and ss).
+      # Read firewall rules, socket owners and (for nav map) lldpctl with
+      # "sudo -n" (needs passwordless sudo for firewall-cmd/ufw/nft, ss
+      # and lldpctl).
       sudo: true
 
   - name: lab-1

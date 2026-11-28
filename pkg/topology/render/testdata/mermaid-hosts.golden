@@ -1,0 +1,24 @@
+flowchart LR
+  n_ap_lobby{{"ap-lobby<br/>Ruckus"}}
+  n_core["core<br/>CRS326-24G-2S+"]
+  n_gw[["gw<br/>RB5009UG+S+"]]
+  n_leaf["leaf<br/>CRS309-1G-8S+"]
+  n_linux_test(["linux-test"])
+  n_mac_020000000601(["10.0.10.60"])
+  n_mac_020000000602(["02:00:00:00:06:02"])
+  n_mac_020000000603(["02:00:00:00:06:03"])
+  n_mac_020000000701(["02:00:00:00:07:01"])
+  n_mac_020000000801(["10.0.10.77"])
+  n_segment_core_ether2[("unmanaged segment<br/>3 hosts")]
+  n_srv1(["srv1"])
+  n_ap_lobby -.- n_mac_020000000701
+  n_core ---|"ether1 ⇄ ether2"| n_gw
+  n_core -.-|"ether2"| n_segment_core_ether2
+  n_segment_core_ether2 -.- n_mac_020000000601
+  n_segment_core_ether2 -.- n_mac_020000000602
+  n_segment_core_ether2 -.- n_mac_020000000603
+  n_core ---|"ether3 ⇄ eth0"| n_ap_lobby
+  n_core ---|"sfp1 ⇄ sfp1"| n_leaf
+  n_core -.-|"vlan10 ?"| n_mac_020000000801
+  n_leaf ===|"bond-srv1 ⇄ bond0"| n_srv1
+  n_leaf -.-|"sfp4"| n_linux_test

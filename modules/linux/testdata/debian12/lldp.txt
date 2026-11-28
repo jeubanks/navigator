@@ -1,0 +1,52 @@
+{
+  "lldp": [
+    {
+      "interface": [
+        {
+          "name": "eno1",
+          "via": "LLDP",
+          "rid": "1",
+          "age": "0 day, 02:11:09",
+          "chassis": [
+            {
+              "id": [{"type": "mac", "value": "02:00:00:00:01:00"}],
+              "name": [{"value": "sw-core"}],
+              "descr": [{"value": "MikroTik RouterOS 7.16 (stable) CRS326-24G-2S+"}],
+              "mgmt-ip": [{"value": "192.0.2.1"}],
+              "capability": [{"type": "Bridge", "enabled": true}, {"type": "Router", "enabled": true}, {"type": "Wlan", "enabled": false}]
+            }
+          ],
+          "port": [
+            {
+              "id": [{"type": "ifname", "value": "ether1"}],
+              "descr": [{"value": "bond-srv1"}],
+              "ttl": [{"value": "120"}]
+            }
+          ]
+        },
+        {
+          "name": "eno2",
+          "via": "LLDP",
+          "rid": "1",
+          "age": "0 day, 02:11:09",
+          "chassis": [
+            {
+              "id": [{"type": "mac", "value": "02:00:00:00:01:00"}],
+              "name": [{"value": "sw-core"}],
+              "descr": [{"value": "MikroTik RouterOS 7.16 (stable) CRS326-24G-2S+"}],
+              "mgmt-ip": [{"value": "192.0.2.1"}],
+              "capability": [{"type": "Bridge", "enabled": true}, {"type": "Router", "enabled": true}]
+            }
+          ],
+          "port": [
+            {
+              "id": [{"type": "mac", "value": "02:00:00:00:01:02"}],
+              "descr": [{"value": "ether2"}],
+              "ttl": [{"value": "120"}]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

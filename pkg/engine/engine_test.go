@@ -9,6 +9,7 @@ import (
 
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/topology"
 )
 
 type testModule struct {
@@ -138,5 +139,25 @@ func TestNoModuleMessageNamesSupportedPlatforms(t *testing.T) {
 		[]inventory.Target{{Name: "h", Kind: inventory.KindSwitch, Platform: "routeros"}})
 	if len(res) != 1 || res[0].Error != `no module supports kind "switch" platform "routeros"` {
 		t.Errorf("no kind match: %+v", res)
+	}
+}
+
+type mapModule struct{ testModule }
+
+func (mapModule) Map(_ context.Context, env *module.Env) (*topology.Observations, error) {
+	return &topology.Observations{Device: topology.DeviceInfo{Name: env.Target.Name}}, nil
+}
+
+// OpMap runs Mappers, fills Source and Seen, and skips modules without one.
+func TestRunMap(t *testing.T) {
+	reg := module.NewRegistry()
+	_ = reg.Register(mapModule{testModule{name: "m", kind: inventory.KindSwitch}})
+	_ = reg.Register(testModule{name: "plain", kind: inventory.KindSwitch})
+	res := New(reg, Options{}).Run(context.Background(), OpMap, []inventory.Target{{Name: "sw", Kind: inventory.KindSwitch}})
+	if len(res) != 1 || res[0].Module != "m" || res[0].Observations == nil {
+		t.Fatalf("results = %+v", res)
+	}
+	if o := res[0].Observations; o.Source != "sw" || o.Seen.IsZero() {
+		t.Errorf("observations = %+v", o)
 	}
 }

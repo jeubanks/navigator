@@ -168,56 +168,78 @@ func newInventoryCmd(o *options) *cobra.Command {
 	return cmd
 }
 
+// runFlags are the flags of every command that runs modules on targets.
+type runFlags struct {
+	sel            selectFlags
+	modules        []string
+	ask, askBecome bool
+}
+
+func (rf *runFlags) register(cmd *cobra.Command) {
+	rf.sel.register(cmd)
+	cmd.Flags().StringSliceVarP(&rf.modules, "module", "m", nil, "only run these modules (repeatable)")
+	cmd.Flags().BoolVarP(&rf.ask, "ask-pass", "k", false, "prompt for SSH passwords and use password auth for every selected SSH target")
+	cmd.Flags().BoolVarP(&rf.askBecome, "ask-become-pass", "K", false, "prompt for sudo passwords for every selected SSH target, and let modules use sudo")
+}
+
+// runEngine selects targets, asks for any passwords up front, and runs op
+// on them. It returns the results and the selected targets.
+func (o *options) runEngine(cmd *cobra.Command, rf *runFlags, op engine.Operation) ([]engine.Result, []inventory.Target, error) {
+	inv, targets, err := o.selectInventory(&rf.sel)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range rf.modules {
+		if _, ok := o.reg.Get(m); !ok {
+			return nil, nil, fmt.Errorf("unknown module %q", m)
+		}
+	}
+	timeout := o.timeout
+	if !cmd.Flags().Changed("timeout") && inv.Defaults.Timeout > 0 {
+		timeout = inv.Defaults.Timeout
+	}
+	if rf.ask {
+		askPass(targets)
+	}
+	if rf.askBecome {
+		askBecomePass(targets)
+	}
+	pool := o.sshPool(inv)
+	defer func() { _ = pool.Close() }()
+	// Ask for passwords before the concurrent run, one prompt per user
+	// and host.
+	if err := pool.PreparePasswords(targets); err != nil {
+		return nil, nil, err
+	}
+	secrets := o.secrets()
+	if err := prepareSNMP(targets, secrets); err != nil {
+		return nil, nil, err
+	}
+	eng := engine.New(o.reg, engine.Options{
+		Secrets:     secrets,
+		Concurrency: o.concurrency,
+		Timeout:     timeout,
+		Modules:     rf.modules,
+		Dialer:      transport.NewDialer(pool),
+		Log:         o.log,
+	})
+	results := eng.Run(cmd.Context(), op, targets)
+	if results == nil {
+		results = []engine.Result{}
+	}
+	return results, targets, nil
+}
+
 func newRunCmd(o *options, op, short string) *cobra.Command {
-	sf := &selectFlags{}
-	var modules []string
-	var ask, askBecome bool
+	rf := &runFlags{}
 	cmd := &cobra.Command{
 		Use:   op,
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			inv, targets, err := o.selectInventory(sf)
+			results, _, err := o.runEngine(cmd, rf, engine.Operation(op))
 			if err != nil {
 				return err
-			}
-			for _, m := range modules {
-				if _, ok := o.reg.Get(m); !ok {
-					return fmt.Errorf("unknown module %q", m)
-				}
-			}
-			timeout := o.timeout
-			if !cmd.Flags().Changed("timeout") && inv.Defaults.Timeout > 0 {
-				timeout = inv.Defaults.Timeout
-			}
-			if ask {
-				askPass(targets)
-			}
-			if askBecome {
-				askBecomePass(targets)
-			}
-			pool := o.sshPool(inv)
-			defer func() { _ = pool.Close() }()
-			// Ask for passwords before the concurrent run, one prompt per
-			// user and host.
-			if err := pool.PreparePasswords(targets); err != nil {
-				return err
-			}
-			secrets := o.secrets()
-			if err := prepareSNMP(targets, secrets); err != nil {
-				return err
-			}
-			eng := engine.New(o.reg, engine.Options{
-				Secrets:     secrets,
-				Concurrency: o.concurrency,
-				Timeout:     timeout,
-				Modules:     modules,
-				Dialer:      transport.NewDialer(pool),
-				Log:         o.log,
-			})
-			results := eng.Run(cmd.Context(), engine.Operation(op), targets)
-			if results == nil {
-				results = []engine.Result{}
 			}
 			var td output.TableData
 			if op == string(engine.OpCheck) {
@@ -234,10 +256,7 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 			return nil
 		},
 	}
-	sf.register(cmd)
-	cmd.Flags().StringSliceVarP(&modules, "module", "m", nil, "only run these modules (repeatable)")
-	cmd.Flags().BoolVarP(&ask, "ask-pass", "k", false, "prompt for SSH passwords and use password auth for every selected SSH target")
-	cmd.Flags().BoolVarP(&askBecome, "ask-become-pass", "K", false, "prompt for sudo passwords for every selected SSH target, and let modules use sudo")
+	rf.register(cmd)
 	return cmd
 }
 

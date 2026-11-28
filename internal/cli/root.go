@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,6 +37,10 @@ func (e *ExitError) Error() string {
 }
 
 func (e *ExitError) Unwrap() error { return e.Err }
+
+// formatsAnnotation lists, comma separated, the -o formats a command
+// accepts beyond table, json and yaml.
+const formatsAnnotation = "nav/output-formats"
 
 // errChecksFailed signals exit code 2 without printing an extra message.
 var errChecksFailed = &ExitError{Code: 2}
@@ -68,11 +74,18 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			f, err := output.ParseFormat(o.outputFormat)
-			if err != nil {
-				return err
+			if f := strings.ToLower(o.outputFormat); slices.Contains(strings.Split(cmd.Annotations[formatsAnnotation], ","), f) {
+				o.format = output.Format(f) // a format only this command draws
+			} else {
+				f, err := output.ParseFormat(o.outputFormat)
+				if err != nil {
+					if extra := cmd.Annotations[formatsAnnotation]; extra != "" {
+						return fmt.Errorf("unknown output format %q (want %s)", o.outputFormat, strings.ReplaceAll(extra, ",", ", "))
+					}
+					return err
+				}
+				o.format = f
 			}
-			o.format = f
 			o.stderr = cmd.ErrOrStderr()
 			level := slog.LevelWarn
 			if o.verbose {
@@ -84,7 +97,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 	}
 	pf := root.PersistentFlags()
 	pf.StringVarP(&o.inventoryPath, "inventory", "i", "", "inventory file (default $NAVIGATOR_INVENTORY or ./"+DefaultInventory+")")
-	pf.StringVarP(&o.outputFormat, "output", "o", "table", "output format: table, json, yaml")
+	pf.StringVarP(&o.outputFormat, "output", "o", "table", "output format: table, json, yaml (nav map also: text, dot, mermaid, csv)")
 	pf.IntVar(&o.concurrency, "concurrency", 8, "maximum targets processed at once")
 	pf.DurationVar(&o.timeout, "timeout", 30*time.Second, "per-target timeout")
 	pf.BoolVarP(&o.verbose, "verbose", "v", false, "verbose logging to stderr")
@@ -97,6 +110,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		newInventoryCmd(o),
 		newRunCmd(o, "collect", "Collect facts from targets"),
 		newRunCmd(o, "check", "Run health checks against targets"),
+		newMapCmd(o),
 		newKeyringCmd(o),
 		newTUICmd(),
 	)
