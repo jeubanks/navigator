@@ -238,6 +238,8 @@ The inventory is a YAML file (`navigator.yaml` by default). Targets have
 groups and labels; selectors match labels with AND semantics
 (`role=leaf,site=dc1`). Discovery (Kubernetes nodes, LLDP neighbours from
 RouterOS) can propose new targets, written to the inventory only on request.
+Network scanning, discovery and topology maps are designed in
+[network-discovery.md](network-discovery.md).
 
 See `examples/inventory.yaml`.
 
@@ -331,9 +333,11 @@ same diff engine powers plan output.
 | 5 | Linux diagnostic module (collect and check) | scaffolded, working over local |
 | 6 | CLI with table/JSON/YAML output | scaffolded |
 | 7 | SSH transport with agent and known_hosts | done |
-| 8 | MikroTik module: REST client, facts, interface and health checks | next |
-| 9 | Kubernetes module: client-go, node and pod health checks, discovery | stub |
-| 10 | Basic TUI: inventory and check results views | planned |
-| 11 | Plan/apply with backup, rollback and audit log | planned |
-| 12 | Baselines, drift and reports | planned |
-| 13 | goreleaser, completions, docs | planned |
+| 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | next |
+| 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
+| 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks; see [network-discovery.md](network-discovery.md) | planned |
+| 11 | Basic TUI: inventory, check results and map tree views | planned |
+| 12 | Network sweep (`nav scan`), MNDP listener, crawl with scope, inventory proposals (`nav discover --write`) | planned |
+| 13 | Plan/apply with backup, rollback and audit log | planned |
+| 14 | Baselines, drift and reports (adds `nav map diff`) | planned |
+| 15 | goreleaser, completions, docs | planned |
