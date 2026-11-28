@@ -37,3 +37,6 @@ go.work.sum
 /bin/
 /dist/
 /navigator.yaml
+
+# Claude Code local settings
+.claude/settings.local.json

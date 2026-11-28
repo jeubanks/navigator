@@ -1,4 +1,4 @@
-// Command navigator diagnoses and configures Linux hosts, network switches
+// Command nav (Navigator) diagnoses and configures Linux hosts, network switches
 // and clusters.
 package main
 

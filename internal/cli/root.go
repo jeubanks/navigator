@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -47,15 +48,22 @@ type options struct {
 	timeout       time.Duration
 	verbose       bool
 
+	knownHosts        []string
+	sshConnectTimeout time.Duration
+
 	format output.Format
 	log    *slog.Logger
+	stderr io.Writer
 }
+
+// controllerOS is the OS nav runs on; a variable so tests can override it.
+var controllerOS = runtime.GOOS
 
 // NewRootCmd builds the command tree over reg.
 func NewRootCmd(reg *module.Registry) *cobra.Command {
 	o := &options{reg: reg}
 	root := &cobra.Command{
-		Use:           "navigator",
+		Use:           "nav",
 		Short:         "Diagnose and configure Linux hosts, switches and clusters",
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -65,6 +73,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 				return err
 			}
 			o.format = f
+			o.stderr = cmd.ErrOrStderr()
 			level := slog.LevelWarn
 			if o.verbose {
 				level = slog.LevelDebug
@@ -79,6 +88,8 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 	pf.IntVar(&o.concurrency, "concurrency", 8, "maximum targets processed at once")
 	pf.DurationVar(&o.timeout, "timeout", 30*time.Second, "per-target timeout")
 	pf.BoolVarP(&o.verbose, "verbose", "v", false, "verbose logging to stderr")
+	pf.StringSliceVar(&o.knownHosts, "known-hosts", nil, "SSH known_hosts files (default ~/.ssh/known_hosts or defaults.ssh.known_hosts)")
+	pf.DurationVar(&o.sshConnectTimeout, "ssh-connect-timeout", 0, "SSH connect and handshake timeout (default 10s or defaults.ssh.connect_timeout)")
 
 	root.AddCommand(
 		newVersionCmd(o),
@@ -93,7 +104,9 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 
 // loadInventory resolves the inventory path. With no flag, no env var and no
 // ./navigator.yaml, it falls back to a single local host so the tool works
-// out of the box.
+// out of the box. The fallback's platform is the controller's OS, so on
+// macOS or Windows no Linux-only module claims it; there a note on stderr
+// says that nav reads only Linux locally and how to add SSH targets.
 func (o *options) loadInventory() (*inventory.Inventory, error) {
 	path := o.inventoryPath
 	if path == "" {
@@ -101,8 +114,14 @@ func (o *options) loadInventory() (*inventory.Inventory, error) {
 	}
 	if path == "" {
 		if _, err := os.Stat(DefaultInventory); errors.Is(err, os.ErrNotExist) {
+			if controllerOS != "linux" && o.stderr != nil {
+				_, _ = fmt.Fprintf(o.stderr, "note: no inventory found, so nav is looking at this machine only. "+
+					"nav reads only Linux locally, and this machine is %s. To inspect Linux hosts from here, "+
+					"list them with transport: ssh in ./%s or pass -i (see examples/inventory.yaml).\n",
+					controllerOS, DefaultInventory)
+			}
 			return &inventory.Inventory{Targets: []inventory.Target{{
-				Name: "localhost", Kind: inventory.KindHost, Platform: "linux", Transport: "local",
+				Name: "localhost", Kind: inventory.KindHost, Platform: controllerOS, Transport: "local",
 			}}}, nil
 		}
 		path = DefaultInventory

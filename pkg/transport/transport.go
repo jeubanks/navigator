@@ -30,8 +30,21 @@ type Dialer func(ctx context.Context, t inventory.Target) (Transport, error)
 // ErrUnsupported is returned when a target's transport is not available.
 var ErrUnsupported = errors.New("transport not supported")
 
-// Dial opens the built-in transport named by the target.
+// Dial opens the built-in transport named by the target. Each SSH target
+// gets its own connection; use NewDialer to share an SSH pool.
 func Dial(ctx context.Context, t inventory.Target) (Transport, error) {
+	return dial(ctx, t, nil)
+}
+
+// NewDialer returns a Dialer for the built-in transports that takes SSH
+// connections from pool. The caller closes pool when the run is over.
+func NewDialer(pool *SSH) Dialer {
+	return func(ctx context.Context, t inventory.Target) (Transport, error) {
+		return dial(ctx, t, pool)
+	}
+}
+
+func dial(ctx context.Context, t inventory.Target, pool *SSH) (Transport, error) {
 	switch t.Transport {
 	case "local", "":
 		if t.Transport == "" && t.Address != "" && t.Address != "localhost" && t.Address != "local" {
@@ -39,6 +52,9 @@ func Dial(ctx context.Context, t inventory.Target) (Transport, error) {
 		}
 		return Local{}, nil
 	case "ssh":
+		if pool != nil {
+			return pool.Dial(ctx, t)
+		}
 		return DialSSH(ctx, t)
 	default:
 		return nil, fmt.Errorf("%s: %w: %q", t.Name, ErrUnsupported, t.Transport)

@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/jeubanks/navigator/modules/linux"
 	"github.com/jeubanks/navigator/modules/mikrotik"
 	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/transport/sshtest"
 )
 
 const exampleInventory = "../../examples/inventory.yaml"
@@ -97,5 +101,88 @@ func TestBadFlags(t *testing.T) {
 		if _, err := run(t, args...); err == nil {
 			t.Errorf("%v: expected error", args)
 		}
+	}
+}
+
+// TestCheckOverSSH drives the CLI against an inventory whose host is an
+// in-process SSH server, so the whole path (inventory, SSH pool, engine,
+// Linux module) runs without a real host.
+func TestCheckOverSSH(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	dir := t.TempDir()
+	key := sshtest.NewKey(t)
+	srv := sshtest.NewServer(t, sshtest.Commands(map[string]string{
+		linux.CmdHostname: "web-1\n",
+		linux.CmdUname:    "Linux 6.8.0 x86_64\n",
+		linux.CmdNproc:    "4\n",
+		linux.CmdLoadavg:  "0.10 0.20 0.30 1/100 1234\n",
+		linux.CmdMeminfo:  "MemTotal: 1000 kB\nMemAvailable: 800 kB\n",
+		linux.CmdUptime:   "100.0 50.0\n",
+	}), key.Signer.PublicKey())
+	keyPath := key.WriteFile(t, dir, "id")
+	inv := filepath.Join(dir, "inv.yaml")
+	body := fmt.Sprintf(`defaults:
+  transport: ssh
+  user: ops
+  ssh:
+    known_hosts: [%q]
+    connect_timeout: 2s
+targets:
+  - name: web-1
+    kind: host
+    platform: linux
+    address: %s
+    port: %d
+    credentials: "file:%s"
+`, srv.WriteKnownHosts(t, dir), srv.Host, srv.Port, filepath.ToSlash(keyPath))
+	if err := os.WriteFile(inv, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, "check", "-i", inv, "-o", "json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Count(out, `"pass"`) != 2 {
+		t.Errorf("want two passing checks:\n%s", out)
+	}
+
+	// An untrusted host key fails the target, not the process.
+	empty := filepath.Join(dir, "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, "check", "-i", inv, "--known-hosts", empty, "-o", "json")
+	var exit *ExitError
+	if !errors.As(err, &exit) || exit.Code != 2 || !strings.Contains(out, "not in known_hosts") {
+		t.Errorf("unknown host: err=%v\n%s", err, out)
+	}
+}
+
+func TestLocalhostFallbackOnNonLinuxExplains(t *testing.T) {
+	old := controllerOS
+	controllerOS = "darwin"
+	t.Cleanup(func() { controllerOS = old })
+	t.Setenv("NAVIGATOR_INVENTORY", "")
+	t.Chdir(t.TempDir())
+
+	reg := module.NewRegistry()
+	if err := reg.Register(linux.New()); err != nil {
+		t.Fatal(err)
+	}
+	cmd := NewRootCmd(reg)
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"check"})
+	err := cmd.Execute()
+	var ee *ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 {
+		t.Fatalf("err = %v, want exit 2", err)
+	}
+	if !strings.Contains(errOut.String(), "nav reads only Linux locally, and this machine is darwin") {
+		t.Errorf("stderr missing note:\n%s", errOut.String())
+	}
+	if !strings.Contains(out.String(), "host modules support: linux") {
+		t.Errorf("stdout missing supported platforms:\n%s", out.String())
 	}
 }
