@@ -31,6 +31,11 @@ Linux, where lldpd is optional) and stitches one topology: switch-to-switch link
 plug in and what sits behind neighbours nav cannot read, each link labelled
 confirmed, reported, inferred or assumed. It draws a text tree, a links
 table, JSON/YAML, Graphviz DOT, Mermaid or CSV, and can save snapshots.
+`nav map check` (and `nav check`, from the latest snapshot) looks across
+links for loops spanning tree does not block, native VLAN, tagged VLAN,
+speed, duplex and MTU mismatches, one-sided neighbours and incomplete LAGs.
+`nav discover` maps the inventory, follows neighbours within a scope, saves
+the map and proposes new RouterOS and Linux targets (`--write` adds them).
 Kubernetes is a registered stub. The TUI, apply, drift and reports come
 later.
 
@@ -47,6 +52,9 @@ make build
 ./bin/nav map -o mermaid --hosts      # paste into Markdown; --hosts lists end hosts
 ./bin/nav map links -o csv            # one row per link
 ./bin/nav map --save                  # keep a snapshot; later: nav map --from latest
+./bin/nav discover                    # map, follow neighbours, save, propose targets
+./bin/nav discover --write            # ...and add the proposals to navigator.yaml
+./bin/nav map check                   # loops, VLAN/MTU/speed/duplex mismatches
 ```
 
 Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default
@@ -56,8 +64,11 @@ Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default
 
 Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
 `--kind`, and `-m/--module` for `collect`, `check` and `map`. `nav map` adds
-`--root <device>`, `--hosts`, `--ascii`, `--network <name>`, `--save` and
-`--from <file|latest>`. Snapshots live in `$XDG_STATE_HOME/navigator` or
+`--root <device>`, `--hosts`, `--ascii`, `--network <name>`, `--save`,
+`--rescan` and `--from <file|latest>`; once a network has a saved snapshot,
+`nav map` with no targets named draws it without contacting anything.
+`nav discover` adds `--scope <cidr>`, `--depth N`, `--write` and `--yes`;
+`nav check` adds `--network` and `--no-topology`. Snapshots live in `$XDG_STATE_HOME/navigator` or
 `~/.local/state/navigator` (`%LocalAppData%\navigator` on Windows;
 `NAVIGATOR_STATE_DIR` overrides).
 

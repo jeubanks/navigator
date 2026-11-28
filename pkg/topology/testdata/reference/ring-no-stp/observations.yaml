@@ -1,0 +1,25 @@
+# Three switches cabled in a triangle.
+- source: a
+  device: {name: a, role: switch, chassis_mac: "02:00:00:00:0a:00"}
+  interfaces:
+    - {name: ether1, mac: "02:00:00:00:0a:01", running: true, bridge: br, stp_state: off}
+    - {name: ether2, mac: "02:00:00:00:0a:02", running: true, bridge: br, stp_state: off}
+  neighbors:
+    - {local_interface: ether1, identity: b, remote_interface: ether1, methods: [lldp]}
+    - {local_interface: ether2, identity: c, remote_interface: ether2, methods: [lldp]}
+- source: b
+  device: {name: b, role: switch, chassis_mac: "02:00:00:00:0b:00"}
+  interfaces:
+    - {name: ether1, mac: "02:00:00:00:0b:01", running: true, bridge: br, stp_state: off}
+    - {name: ether2, mac: "02:00:00:00:0b:02", running: true, bridge: br, stp_state: off}
+  neighbors:
+    - {local_interface: ether1, identity: a, remote_interface: ether1, methods: [lldp]}
+    - {local_interface: ether2, identity: c, remote_interface: ether1, methods: [lldp]}
+- source: c
+  device: {name: c, role: switch, chassis_mac: "02:00:00:00:0c:00"}
+  interfaces:
+    - {name: ether1, mac: "02:00:00:00:0c:01", running: true, bridge: br, stp_state: off}
+    - {name: ether2, mac: "02:00:00:00:0c:02", running: true, bridge: br, stp_state: off, stp_role: designated-port}
+  neighbors:
+    - {local_interface: ether1, identity: b, remote_interface: ether2, methods: [lldp]}
+    - {local_interface: ether2, identity: a, remote_interface: ether2, methods: [lldp]}

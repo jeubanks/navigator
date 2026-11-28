@@ -1,0 +1,12 @@
+# A switch with ether5 and ether6 cabled to the same unmanaged switch: it
+# hears its own LLDP and learns its own MAC on a port.
+- source: core
+  device: {name: core, role: switch, chassis_mac: "02:00:00:00:01:00"}
+  interfaces:
+    - {name: ether5, mac: "02:00:00:00:01:05", running: true, bridge: br, stp_state: "off"}
+    - {name: ether6, mac: "02:00:00:00:01:06", running: true, bridge: br, stp_state: "off"}
+  neighbors:
+    - {local_interface: ether5, identity: core, remote_interface: ether6, mac: "02:00:00:00:01:06", methods: [lldp]}
+  fdb:
+    - {mac: "02:00:00:00:01:00", interface: br, bridge: br, local: true}
+    - {mac: "02:00:00:00:01:00", interface: ether6, bridge: br, dynamic: true}

@@ -1,0 +1,19 @@
+# Two switches on one 10G trunk that agree on everything.
+- source: core
+  device: {name: core, role: switch, chassis_mac: "02:00:00:00:01:00"}
+  interfaces:
+    - {name: sfp1, mac: "02:00:00:00:01:01", mtu: 1500, speed: 10000000000, duplex: full, running: true, bridge: br, pvid: 1, stp_state: forwarding}
+  vlans:
+    - {id: 10, bridge: br, tagged: [br, sfp1]}
+    - {id: 20, bridge: br, tagged: [br, sfp1]}
+  neighbors:
+    - {local_interface: sfp1, identity: leaf, remote_interface: sfp1, mac: "02:00:00:00:02:01", methods: [lldp]}
+- source: leaf
+  device: {name: leaf, role: switch, chassis_mac: "02:00:00:00:02:00"}
+  interfaces:
+    - {name: sfp1, mac: "02:00:00:00:02:01", mtu: 1500, speed: 10000000000, duplex: full, running: true, bridge: br, pvid: 1, stp_state: forwarding}
+  vlans:
+    - {id: 10, bridge: br, tagged: [br, sfp1]}
+    - {id: 20, bridge: br, tagged: [br, sfp1]}
+  neighbors:
+    - {local_interface: sfp1, identity: core, remote_interface: sfp1, mac: "02:00:00:00:01:01", methods: [lldp]}

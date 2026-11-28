@@ -1,0 +1,8 @@
+pass topology.loop                          no device hears itself and the links form no loop
+pass topology.native-vlan-mismatch          native VLAN agrees on 1 link(s)
+pass topology.speed-mismatch                speed agrees on 1 link(s)
+pass topology.duplex-mismatch               duplex agrees on 1 link(s)
+pass topology.mtu-mismatch                  MTU agrees on 1 link(s)
+pass topology.vlan-mismatch                 tagged VLAN list agrees on 1 link(s)
+pass topology.one-sided-neighbor            both ends see each other on 1 link(s)
+skip topology.lag-incomplete                no LAGs on the map

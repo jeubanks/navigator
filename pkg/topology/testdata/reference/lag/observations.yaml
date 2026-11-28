@@ -1,0 +1,41 @@
+# An LACP bond of two ports between two switches, one member down on the
+# leaf, and a second bond whose members land on two different switches.
+- source: core
+  device: {name: core, role: switch, chassis_mac: "02:00:00:00:01:00"}
+  interfaces:
+    - {name: bond1, type: bond, mtu: 1500, running: true, members: [ether1, ether2]}
+    - {name: ether1, mac: "02:00:00:00:01:01", speed: 1000000000, duplex: full, running: true}
+    - {name: ether2, mac: "02:00:00:00:01:02", speed: 1000000000, duplex: full, running: true}
+  lags:
+    - name: bond1
+      mode: 802.3ad
+      members:
+        - {interface: ether1, link_up: true, partner_system: "02:00:00:00:02:00"}
+        - {interface: ether2, link_up: true, partner_system: "02:00:00:00:02:00"}
+  neighbors:
+    - {local_interface: ether1, identity: leaf, remote_interface: ether1, methods: [lldp]}
+    - {local_interface: ether2, identity: leaf, remote_interface: ether2, methods: [lldp]}
+- source: leaf
+  device: {name: leaf, role: switch, chassis_mac: "02:00:00:00:02:00"}
+  interfaces:
+    - {name: bond1, type: bond, mtu: 1500, running: true, members: [ether1, ether2]}
+    - {name: ether1, mac: "02:00:00:00:02:01", speed: 1000000000, duplex: full, running: true}
+    - {name: ether2, mac: "02:00:00:00:02:02", speed: 1000000000, duplex: full, running: false}
+    - {name: bond2, type: bond, running: true, members: [ether3, ether4]}
+    - {name: ether3, mac: "02:00:00:00:02:03", running: true}
+    - {name: ether4, mac: "02:00:00:00:02:04", running: true}
+  lags:
+    - name: bond1
+      mode: 802.3ad
+      members:
+        - {interface: ether1, link_up: true, partner_system: "02:00:00:00:01:00"}
+        - {interface: ether2, link_up: false}
+    - name: bond2
+      mode: 802.3ad
+      members:
+        - {interface: ether3, link_up: true, partner_system: "02:00:00:00:03:00"}
+        - {interface: ether4, link_up: true, partner_system: "02:00:00:00:04:00"}
+  neighbors:
+    - {local_interface: ether1, identity: core, remote_interface: ether1, methods: [lldp]}
+    - {local_interface: ether3, identity: rack3, remote_interface: sfp1, capabilities: [bridge], methods: [lldp]}
+    - {local_interface: ether4, identity: rack4, remote_interface: sfp1, capabilities: [bridge], methods: [lldp]}

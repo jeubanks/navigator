@@ -109,8 +109,12 @@ type ifaceFact struct {
 	// From /interface/ethernet and /interface/vlan.
 	AutoNegotiation *bool  `json:"auto_negotiation,omitempty"`
 	SpeedSetting    string `json:"speed_setting,omitempty"`
-	Parent          string `json:"parent,omitempty"`
-	VLANID          int    `json:"vlan_id,omitempty"`
+	// From "/interface ethernet monitor once" (SSH, v7): the negotiated
+	// rate in bits per second and duplex of a running port.
+	Speed  int64  `json:"speed,omitempty"`
+	Duplex string `json:"duplex,omitempty"`
+	Parent string `json:"parent,omitempty"`
+	VLANID int    `json:"vlan_id,omitempty"`
 }
 
 type bridgeFact struct {
@@ -127,6 +131,7 @@ type portFact struct {
 	PVID       int    `json:"pvid,omitempty"`
 	FrameTypes string `json:"frame_types,omitempty"`
 	Role       string `json:"stp_role,omitempty"`
+	Forwarding *bool  `json:"forwarding,omitempty"`
 	Status     string `json:"status,omitempty"`
 	Edge       string `json:"edge,omitempty"`
 	HWOffload  bool   `json:"hw_offload"`
@@ -265,6 +270,15 @@ func parseInterfaces(s *snapshot, d *device) {
 			}
 			f.SpeedSetting = e["speed"]
 		}
+		if m, ok := s.ethMonitor[f.Name]; ok {
+			f.Speed = parseRate(m["rate"])
+			switch m["full-duplex"] {
+			case "true", "yes":
+				f.Duplex = "full"
+			case "false", "no":
+				f.Duplex = "half"
+			}
+		}
 		if v, ok := vlan[f.Name]; ok {
 			f.Parent, f.VLANID = v["interface"], v.int("vlan-id")
 		}
@@ -333,7 +347,7 @@ func parseBridges(s *snapshot, d *device) {
 	for _, p := range s.data[pBridgePort] {
 		d.BridgePorts = append(d.BridgePorts, portFact{
 			Interface: p["interface"], Bridge: p["bridge"], PVID: p.int("pvid"), FrameTypes: p["frame-types"],
-			Role: p["role"], Status: p["status"], Edge: firstNonEmpty(p["edge-port"], p["edge"]), HWOffload: p.bool("hw") || p.bool("hw-offload"),
+			Role: p["role"], Forwarding: optBool(p, "forwarding"), Status: p["status"], Edge: firstNonEmpty(p["edge-port"], p["edge"]), HWOffload: p.bool("hw") || p.bool("hw-offload"),
 			Disabled: p.bool("disabled"), Inactive: p.bool("inactive"),
 		})
 	}
@@ -616,6 +630,10 @@ func (d *device) observations(source string, seen time.Time) *topology.Observati
 	if o.Device.Name == "" {
 		o.Device.Name = source
 	}
+	stp := map[string]string{}
+	for _, b := range d.Bridges {
+		stp[b.Name] = b.Protocol
+	}
 	ports := map[string]portFact{}
 	for _, p := range d.BridgePorts {
 		ports[p.Interface] = p
@@ -633,10 +651,87 @@ func (d *device) observations(source string, seen time.Time) *topology.Observati
 		}
 		if p, ok := ports[f.Name]; ok {
 			i.Bridge, i.PVID = p.Bridge, p.PVID
+			i.FrameTypes = frameTypes(p.FrameTypes)
+			i.STPRole = p.Role
+			i.STPState = stpState(p, stp[p.Bridge])
 		}
+		i.Speed, i.Duplex = f.Speed, f.Duplex
 		o.Interfaces = append(o.Interfaces, i)
 	}
 	return o
+}
+
+// parseRate reads a RouterOS link rate such as "10Mbps", "1Gbps" or
+// "2.5Gbps" as bits per second.
+func parseRate(s string) int64 {
+	s = strings.TrimSuffix(strings.TrimSpace(s), "bps")
+	mult := 1.0
+	switch {
+	case strings.HasSuffix(s, "G"):
+		mult, s = 1e9, strings.TrimSuffix(s, "G")
+	case strings.HasSuffix(s, "M"):
+		mult, s = 1e6, strings.TrimSuffix(s, "M")
+	case strings.HasSuffix(s, "k"):
+		mult, s = 1e3, strings.TrimSuffix(s, "k")
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || f <= 0 {
+		return 0
+	}
+	return int64(f * mult)
+}
+
+// frameTypes normalises a bridge port's frame-types setting.
+func frameTypes(s string) string {
+	switch s {
+	case "admit-only-vlan-tagged":
+		return "tagged"
+	case "admit-only-untagged-and-priority-tagged":
+		return "untagged"
+	case "admit-all":
+		return "all"
+	}
+	return ""
+}
+
+// stpState is a bridge port's spanning tree state: "off" when its bridge
+// runs no STP, "disabled" for a disabled port, "blocking" for an
+// alternate or backup port or one that is not forwarding, else
+// "forwarding" when RouterOS says so. Unknown is empty.
+func stpState(p portFact, protocol string) string {
+	switch {
+	case p.Disabled:
+		return "disabled"
+	case protocol == "none":
+		return "off"
+	case protocol == "":
+		return ""
+	}
+	switch p.Role {
+	case "alternate-port", "backup-port":
+		return "blocking"
+	case "disabled-port":
+		return "disabled"
+	}
+	if p.Forwarding != nil {
+		if *p.Forwarding {
+			return "forwarding"
+		}
+		return "blocking"
+	}
+	if p.Role == "root-port" || p.Role == "designated-port" {
+		return "forwarding"
+	}
+	return ""
+}
+
+func optBool(r record, k string) *bool {
+	v, ok := r[k]
+	if !ok || v == "" {
+		return nil
+	}
+	b := v == "true" || v == "yes"
+	return &b
 }
 
 // chassisMAC is the bridge MAC when there is a bridge, else the lowest

@@ -192,3 +192,16 @@ func TestLocalhostFallbackOnNonLinuxExplains(t *testing.T) {
 		t.Errorf("stdout missing supported platforms:\n%s", out.String())
 	}
 }
+
+// TestMain keeps every test away from the user's saved snapshots: nav map
+// and nav check read the latest one by default.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "nav-state-")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("NAVIGATOR_STATE_DIR", dir)
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}

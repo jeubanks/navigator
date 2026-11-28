@@ -142,3 +142,32 @@ func TestCLIErrors(t *testing.T) {
 		t.Error(terseCommand(pARP))
 	}
 }
+
+func TestSTPStateAndRate(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		p        portFact
+		protocol string
+		want     string
+	}{
+		{portFact{Role: "designated-port"}, "none", "off"},
+		{portFact{Role: "alternate-port", Forwarding: &no}, "rstp", "blocking"},
+		{portFact{Role: "backup-port"}, "rstp", "blocking"},
+		{portFact{Role: "root-port", Forwarding: &yes}, "rstp", "forwarding"},
+		{portFact{Role: "designated-port", Forwarding: &no}, "rstp", "blocking"}, // still learning
+		{portFact{Role: "designated-port"}, "mstp", "forwarding"},
+		{portFact{Role: "disabled-port"}, "rstp", "disabled"},
+		{portFact{Disabled: true}, "rstp", "disabled"},
+		{portFact{}, "rstp", ""},
+		{portFact{}, "", ""},
+	} {
+		if got := stpState(tc.p, tc.protocol); got != tc.want {
+			t.Errorf("stpState(%+v, %q) = %q, want %q", tc.p, tc.protocol, got, tc.want)
+		}
+	}
+	for in, want := range map[string]int64{"10Mbps": 10_000_000, "1Gbps": 1_000_000_000, "2.5Gbps": 2_500_000_000, "10Gbps": 10_000_000_000, "": 0, "unknown": 0} {
+		if got := parseRate(in); got != want {
+			t.Errorf("parseRate(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

@@ -215,7 +215,9 @@ nav modules list
 nav inventory list   [-l role=leaf]
 nav collect          [-g lab] [-m linux]
 nav check            [-l site=dc1]          # exit 2 on fail/error
-nav discover         (planned)
+nav discover         [-t seeds] [--scope cidr] [--depth N] [--write]
+nav map              [--rescan] [-o text|dot|mermaid|csv|...]
+nav map links | check
 nav plan / apply     (planned)
 nav diff / baseline  (planned)
 nav report           (planned: markdown, html)
@@ -373,9 +375,9 @@ best effort and a missing one is listed under `unavailable`.
 | `identity`, `version`, `channel`, `uptime_seconds`, `board`, `cpu`, `memory`, `storage` | `/system/identity`, `/system/resource` |
 | `model`, `serial`, `firmware` | `/system/routerboard` |
 | `health` (temperatures, fans, PSUs) | `/system/health` |
-| `interfaces` (type, MAC, MTU, running, counters, link downs, errors) | `/interface` (+ `print stats-detail` and `/interface ethernet print stats` over SSH) |
+| `interfaces` (type, MAC, MTU, running, counters, link downs, errors; negotiated speed and duplex over SSH on v7) | `/interface` (+ `print stats-detail`, `/interface ethernet print stats` and `/interface ethernet monitor <running ports> once` over SSH) |
 | `bonds` (mode, LACP rate, hash policy, members with link, aggregation and LACP partner) | `/interface/bonding`, plus `monitor-slaves ... once` over SSH on v7 |
-| `bridges`, `bridge_ports` (PVID, STP role, HW offload), `vlans` | `/interface/bridge`, `/interface/bridge/port`, `/interface/bridge/vlan` |
+| `bridges`, `bridge_ports` (PVID, frame types, STP role and forwarding state, HW offload), `vlans` | `/interface/bridge`, `/interface/bridge/port`, `/interface/bridge/vlan` |
 | `interface_lists` | `/interface/list`, `/interface/list/member` |
 | `addresses`, `routes` (protocol, ECMP, table, VRF), `default_gateways` | `/ip/address`, `/ip/route`, `/ipv6/route` |
 | `routing.tables` (route and ECMP counts, VRF members) | `/routing/table`, `/ip/vrf` |
@@ -483,9 +485,9 @@ same diff engine powers plan output.
 | 7 | SSH transport with agent and known_hosts | done |
 | 8 | MikroTik module: REST client, facts, interface and health checks, topology `Mapper` (neighbours, FDB, bridge VLANs, ARP) | done: REST (v7) and SSH (v7 JSON, v6 terse); `pkg/topology` observations and link confidence |
 | 9 | Kubernetes module: client-go, node and pod health checks, discovery, nodes as topology devices | stub |
-| 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks; see [network-discovery.md](network-discovery.md) | in progress: merge, snapshots, Linux `Mapper`, `nav map` and `nav map links` with every format done; topology checks and `nav discover` next |
+| 10 | Topology model and `nav map` (text, JSON/YAML, DOT, Mermaid, CSV) over inventory targets, topology checks, `nav discover`; see [network-discovery.md](network-discovery.md) | done: merge, snapshots, Linux `Mapper`, `nav map`, `nav map links`, `nav map check` and the `topology.*` checks in `nav check`, `nav discover` with crawl, scope, discovery credentials and `--write` |
 | 11 | Basic TUI: inventory, check results and map tree views | planned |
-| 12 | Network sweep (`nav scan`), MNDP listener, crawl with scope, inventory proposals (`nav discover --write`) | planned |
+| 12 | Network sweep (`nav scan`, `nav discover --range`), OS neighbour tables, identify and OUI, MNDP listener | planned (crawl with scope and `nav discover --write` moved into step 10) |
 | 13 | Plan/apply with backup, rollback and audit log | planned |
 | 14 | Baselines, drift and reports (adds `nav map diff`) | planned |
 | 15 | goreleaser, completions, docs | planned |

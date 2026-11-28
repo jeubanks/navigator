@@ -24,10 +24,14 @@ type Snapshot struct {
 	FinishedAt time.Time `json:"finished_at" yaml:"finished_at"`
 	// Root is the device the tree view starts from: the default gateway
 	// when one is known.
-	Root     string   `json:"root,omitempty" yaml:"root,omitempty"`
-	Devices  []Device `json:"devices" yaml:"devices"`
-	Links    []Link   `json:"links" yaml:"links"`
-	Warnings []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	Root    string   `json:"root,omitempty" yaml:"root,omitempty"`
+	Devices []Device `json:"devices" yaml:"devices"`
+	Links   []Link   `json:"links" yaml:"links"`
+	// SelfLinks are signs of a layer 2 loop: a device that hears its own
+	// discovery frames on one of its ports, or learns one of its own MACs
+	// there. They are not drawn; topology.loop reports them.
+	SelfLinks []Link   `json:"self_links,omitempty" yaml:"self_links,omitempty"`
+	Warnings  []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 
 // Device is one node of the map. Unknown fields are empty.
@@ -48,6 +52,10 @@ type Device struct {
 	// Managed is true when nav read the device with credentials.
 	Managed    bool        `json:"managed" yaml:"managed"`
 	Interfaces []Interface `json:"interfaces,omitempty" yaml:"interfaces,omitempty"`
+	// VLANs and LAGs are a managed device's bridge VLAN table and bonds,
+	// kept for the topology checks.
+	VLANs []VLAN `json:"vlans,omitempty" yaml:"vlans,omitempty"`
+	LAGs  []LAG  `json:"lags,omitempty" yaml:"lags,omitempty"`
 	// Hosts counts the devices inside a segment.
 	Hosts    int        `json:"hosts,omitempty" yaml:"hosts,omitempty"`
 	Evidence []Evidence `json:"evidence,omitempty" yaml:"evidence,omitempty"`
@@ -161,6 +169,9 @@ func Build(obs []*Observations, opt BuildOptions) *Snapshot {
 			l.B.Device = b.resolve(l.B, ipOf)
 		}
 		if l.A.Device == l.B.Device {
+			if l.Kind != LinkSegment {
+				s.SelfLinks = append(s.SelfLinks, l)
+			}
 			continue
 		}
 		links = append(links, l)
@@ -225,7 +236,7 @@ func (b *builder) managed(o *Observations, targets []string) {
 		ID:   slug(first(o.Device.Name, o.Source)),
 		Name: first(o.Device.Name, o.Source), Role: o.Device.Role, Vendor: o.Device.Vendor, Model: o.Device.Model,
 		OS: o.Device.OS, Version: o.Device.Version, Serial: o.Device.Serial,
-		Targets: targets, Managed: true, Interfaces: o.Interfaces,
+		Targets: targets, Managed: true, Interfaces: o.Interfaces, VLANs: o.VLANs, LAGs: o.LAGs,
 	}
 	if len(targets) > 0 {
 		d.ID = slug(targets[0])

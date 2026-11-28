@@ -1,0 +1,11 @@
+# core hears leaf, but leaf's table has no entry for core.
+- source: core
+  device: {name: core, role: switch}
+  interfaces:
+    - {name: sfp1, mac: "02:00:00:00:01:01", running: true}
+  neighbors:
+    - {local_interface: sfp1, identity: leaf, remote_interface: sfp2, methods: [mndp]}
+- source: leaf
+  device: {name: leaf, role: switch}
+  interfaces:
+    - {name: sfp2, mac: "02:00:00:00:02:02", running: true}

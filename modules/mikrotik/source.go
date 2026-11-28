@@ -125,6 +125,13 @@ type bondMonitor interface {
 	monitorBond(ctx context.Context, bond string) ([]record, error)
 }
 
+// ethMonitor is implemented by sources that can read the negotiated
+// rate and duplex of ethernet ports ("monitor once" is read-only; REST
+// would need a POST, which nav never sends).
+type ethMonitor interface {
+	monitorEthernet(ctx context.Context, ports []string) ([]record, error)
+}
+
 // errSkip means the source has no separate call for a menu, because
 // another menu already carries its data.
 var errSkip = errors.New("not needed for this source")
@@ -135,6 +142,7 @@ type snapshot struct {
 	data        map[string][]record
 	unavailable map[string]string
 	bondMembers map[string][]record // bond name to monitor-slaves output
+	ethMonitor  map[string]record   // port name to "ethernet monitor once"
 }
 
 func (s *snapshot) one(path string) record {
@@ -148,7 +156,7 @@ func (s *snapshot) one(path string) record {
 // stays light. The required menus must succeed; the rest are best effort
 // and their failures are recorded under unavailable.
 func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
-	s := &snapshot{via: src.name(), data: map[string][]record{}, unavailable: map[string]string{}, bondMembers: map[string][]record{}}
+	s := &snapshot{via: src.name(), data: map[string][]record{}, unavailable: map[string]string{}, bondMembers: map[string][]record{}, ethMonitor: map[string]record{}}
 	for _, p := range requiredPaths {
 		rs, err := src.get(ctx, p)
 		if err != nil {
@@ -181,6 +189,23 @@ func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
 				continue
 			}
 			s.bondMembers[name] = rs
+		}
+	}
+	if mon, ok := src.(ethMonitor); ok {
+		var ports []string
+		for _, r := range s.data[pInterface] {
+			if r["type"] == "ether" && r.bool("running") {
+				ports = append(ports, r["name"])
+			}
+		}
+		if len(ports) > 0 {
+			rs, err := mon.monitorEthernet(ctx, ports)
+			if err != nil {
+				s.unavailable[pEthernet+"/monitor"] = err.Error()
+			}
+			for _, r := range rs {
+				s.ethMonitor[r["name"]] = r
+			}
 		}
 	}
 	prefixes := bgpPrefixTotal(s)
