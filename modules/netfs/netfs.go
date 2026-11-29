@@ -152,6 +152,8 @@ type host struct {
 	uid         int // -1 unknown
 	collector   collectorRun
 	statfs      map[string]protocol.Statfs
+	reads       protocol.ReadProbeResult
+	readRefused []string
 	hostAddrs   []string
 	fqdn        string
 	clock       int64
@@ -540,6 +542,16 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	}
 	if len(h.statfs) > 0 {
 		out = append(out, h.checkStatProbe(floatVar(vars, "nfs_rtt_warn_ms", defaultRTTWarnMS)))
+	}
+	switch {
+	case len(h.reads) > 0 || len(h.readRefused) > 0:
+		out = append(out, h.checkReadProbe(floatVar(vars, "netfs_read_min_mibps", 0)))
+	case len(stringsVar(vars, "netfs_read_probe")) > 0:
+		why := h.collector.Reason
+		if why == "" {
+			why = h.collector.Error
+		}
+		out = append(out, skip("netfs.read-probe", "netfs_read_probe needs the collector: "+orUnknown(why)))
 	}
 	var latency module.CheckResult
 	for _, r := range out {

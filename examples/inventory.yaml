@@ -108,6 +108,13 @@ access:
       # netfs_ignore_mounts: ["/mnt/scratch*"]   # mount point patterns to leave out
       # netfs_probe_mounts: []       # mounts nav may statfs through the collector (opt-in: on a hung
       #                              # mount the collector stays behind until the server answers)
+      # netfs_read_probe: []         # existing files on network mounts to read with O_DIRECT (needs the
+      #                              # collector; nav never creates or writes them)
+      # netfs_read_probe_mb: 64      # how much of each to read, at most 1024
+      # netfs_read_probe_timeout_s: 30
+      # netfs_read_min_mibps: 0      # warn below this throughput; 0 only reports it
+      # nfs_rtt_trend_factor: 2      # warn when round trips grow this much over the last saved check run
+      # nfs_rtt_trend_floor_ms: 5    # ...and by more than this
       # nfs_export_max_prefix: 24    # rw or no_root_squash exports wider than this warn or fail
       # smb_require_seal: false      # warn on SMB mounts without seal (encryption)
       # samba_require_encrypt_shares: []   # Samba shares that must have smb encrypt = required

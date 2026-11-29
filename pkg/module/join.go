@@ -1,6 +1,8 @@
 package module
 
 import (
+	"time"
+
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/topology"
 )
@@ -18,6 +20,10 @@ type JoinInput struct {
 	Targets []TargetChecks
 	// Map is the network's latest saved snapshot, nil when there is none.
 	Map *topology.Snapshot
+	// Previous is the same module's results from the latest saved check
+	// run (nav check --save), for trends; empty when there is none.
+	Previous   []TargetChecks
+	PreviousAt time.Time
 }
 
 // TargetChecks is one target's results from one module.

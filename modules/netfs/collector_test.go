@@ -88,3 +88,17 @@ func TestRPCPing(t *testing.T) {
 		t.Errorf("call is %q bytes (%v)", strings.TrimSpace(string(out)), err)
 	}
 }
+
+func TestReadPaths(t *testing.T) {
+	h := &host{mounts: pkg.ParseMountinfo("1 0 0:1 / /mnt/a rw - nfs4 s1:/a rw,addr=10.0.0.1\n2 0 0:2 / /mnt/b rw - nfs4 s2:/b rw,addr=10.0.0.2\n")}
+	h.events = pkg.ParseKlog("1795911610 h kernel: nfs: server s2 not responding, still trying\n")
+	got := h.readPaths([]string{"/mnt/a/probe", "/mnt/b/probe", "/etc/passwd", "/mnt/a/../../etc/shadow", "rel"})
+	if len(got) != 1 || got[0] != "/mnt/a/probe" || len(h.readRefused) != 4 {
+		t.Errorf("paths = %v, refused = %v", got, h.readRefused)
+	}
+	h.reads = protocol.ReadProbeResult{"/mnt/a/probe": {OK: true, Bytes: 64 << 20, MS: 100, MiBps: 640, Direct: true}}
+	r := h.checkReadProbe(1000)
+	if r.Status != "warn" || !strings.Contains(r.Message, "under netfs_read_min_mibps 1000") || !strings.Contains(r.Message, "its server is not responding") {
+		t.Errorf("read probe: %s", r.Message)
+	}
+}

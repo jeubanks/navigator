@@ -93,7 +93,9 @@ still exists and admits the client, versions, ID-mapping domains, clocks,
 the MTU along the path in the saved map, and servers several clients are
 slow to. With the collector it also finds network mounts inside
 containers and other mount namespaces, names the containers using each
-host mount and volume, and (opt-in) times a statfs on named mounts.
+host mount and volume, and (opt-in) times a statfs on named mounts and a
+read-only O_DIRECT read of named files; saved check runs give latency
+trends.
 See
 [docs/network-storage.md](docs/network-storage.md).
 Kubernetes is a registered stub. Apply and reports come later.

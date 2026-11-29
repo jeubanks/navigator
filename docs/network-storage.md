@@ -1,10 +1,11 @@
 # NFS and SMB diagnostics
 
 Status: phases S1 (safe NFS client), S2 (NFS server), S3 (SMB and
-Samba), S4 (across targets) and S5 (collector tasks) are built; see
-[What S1 built](#what-s1-built), [What S2 built](#what-s2-built),
-[What S3 built](#what-s3-built), [What S4 built](#what-s4-built) and
-[What S5 built](#what-s5-built). S6 is design.
+Samba), S4 (across targets), S5 (collector tasks) and S6 (opt-in
+performance probes) are built; see [What S1 built](#what-s1-built),
+[What S2 built](#what-s2-built), [What S3 built](#what-s3-built),
+[What S4 built](#what-s4-built), [What S5 built](#what-s5-built) and
+[What S6 built](#what-s6-built).
 
 Network file systems fail in ways that look like something else: an
 application hangs, a backup is slow, files show up owned by `nobody`, a
@@ -558,6 +559,34 @@ controller.
   that it is `soft` and on NFS 4.1 where the server offers 4.2), and got
   an RPC answer from the server. Both test setups are removed.
 
+## What S6 built
+
+- **Read probe.** `netfs_read_probe` lists existing files on the host's
+  NFS or SMB mounts. The collector (`readprobe` task) reads up to
+  `netfs_read_probe_mb` (64, at most 1024) MiB of each with `O_DIRECT`, so
+  the page cache does not answer, in 1 MiB aligned reads, each file on its
+  own goroutine bounded by `netfs_read_probe_timeout_s`. It opens files
+  read-only and never creates, writes or truncates anything; a missing
+  file is reported with a hint to create one. nav refuses paths that are
+  not clean and absolute, not on a host network mount, or on a mount whose
+  server the kernel log shows as not responding. `netfs.read-probe`
+  reports MiB/s, warns below `netfs_read_min_mibps`, says when the file
+  system refused `O_DIRECT`, and fails a read that does not finish (the
+  collector then stays behind until the server answers, as with the stat
+  probe). Without the collector the check is skipped with the reason.
+- **Latency history.** The joiner hook now also gets the module's
+  results from the latest saved check run (`nav check --save`), and each
+  mount's join data carries its per-operation average round trip (from
+  the sample when it had traffic, else since the mount).
+  `netfs.latency-trend` warns when READ, WRITE, COMMIT, GETATTR, LOOKUP or
+  ACCESS round trips grew more than `nfs_rtt_trend_factor` (2) times and
+  by more than `nfs_rtt_trend_floor_ms` (5) since that run, so a fast
+  mount's noise stays quiet.
+- **Verified on navdev:** a 128 MiB probe file on the NFS export read at
+  706 MiB/s over loopback with `O_DIRECT`; `/etc/passwd` and a missing
+  file were refused and reported; two saved check runs in a row gave
+  `netfs.latency-trend` a pass; no collector process was left behind.
+
 ## Phased plan
 
 | Phase | Scope |
@@ -567,7 +596,7 @@ controller.
 | **S3. SMB** (built) | CIFS client mounts, DebugData and Stats, credentials files; Samba testparm, smbstatus, winbind and ADS; the `smb.*` and `samba.*` checks |
 | **S4. Across targets** (built) | `netfs.export-match`, `share-match`, `version-match`, `idmap-match`, `clock`, `path-mtu` through the map, `server-load`; report wording that names the switch ports in the path |
 | **S5. Collector tasks** (built) | `mountstats` per container and service mount namespace, in-process sampling, NULL RPC, opt-in stat probes on their own threads; container volumes and (with the Kubernetes phase) PVs |
-| **S6. Opt-in performance probes** | read-only throughput test on a named existing file; latency history across saved runs |
+| **S6. Opt-in performance probes** (built) | read-only throughput test on a named existing file; latency history across saved runs |
 
 S1 should go before more container work, because the `df` fix removes a
 real way for nav to hang a production host today.

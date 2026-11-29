@@ -6,6 +6,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
@@ -94,8 +95,9 @@ func (*Module) Join(in module.JoinInput) []module.CheckResult {
 			}
 		}
 	}
+	trends := latencyTrend(sides, in.Previous, in.PreviousAt)
 	if len(pairs) == 0 {
-		return nil
+		return trends
 	}
 	byClient := map[string][]pair{}
 	for _, p := range pairs {
@@ -164,6 +166,69 @@ func (*Module) Join(in module.JoinInput) []module.CheckResult {
 		}
 	}
 	out = append(out, serverLoad(pairs)...)
+	return append(out, trends...)
+}
+
+// CheckLatencyTrend compares each mount's round trips with the latest saved
+// check run.
+const CheckLatencyTrend = "netfs.latency-trend"
+
+// latencyTrend warns when an operation's average round trip on a mount
+// has risen past nfs_rtt_trend_factor (2) times what the saved run saw,
+// and by more than nfs_rtt_trend_floor_ms (5), so noise on fast mounts
+// stays quiet.
+func latencyTrend(sides []side, prev []module.TargetChecks, at time.Time) []module.CheckResult {
+	if len(prev) == 0 {
+		return nil
+	}
+	before := map[string]map[string]joinMount{}
+	for _, tc := range prev {
+		d, ok := joinOf(tc.Checks)
+		if !ok {
+			continue
+		}
+		before[tc.Target.Name] = map[string]joinMount{}
+		for _, m := range d.Mounts {
+			before[tc.Target.Name][m.Namespace+":"+m.MountPoint] = m
+		}
+	}
+	var out []module.CheckResult
+	for _, s := range sides {
+		old, ok := before[s.name()]
+		if !ok {
+			continue
+		}
+		factor := floatVar(s.target.Vars, "nfs_rtt_trend_factor", 2)
+		floor := floatVar(s.target.Vars, "nfs_rtt_trend_floor_ms", 5)
+		v := newVerdict()
+		compared := 0
+		for _, m := range s.data.Mounts {
+			o, ok := old[m.Namespace+":"+m.MountPoint]
+			if !ok {
+				continue
+			}
+			for _, op := range latencyOps {
+				now, had := m.RTT[op], o.RTT[op]
+				if now == 0 || had == 0 {
+					continue
+				}
+				compared++
+				if now > factor*had && now-had > floor {
+					label := m.MountPoint
+					if m.Namespace != "" {
+						label += " (in " + m.Namespace + ")"
+					}
+					v.add(module.StatusWarn, "%s %s round trips rose from %.1f ms to %.1f ms since the run saved %s", label, op, had, now, at.Local().Format("2006-01-02 15:04"))
+				}
+			}
+		}
+		if compared == 0 {
+			continue
+		}
+		r := v.result(CheckLatencyTrend, fmt.Sprintf("NFS round trips are in line with the run saved %s", at.Local().Format("2006-01-02 15:04")))
+		r.Target, r.Module = s.name(), "netfs"
+		out = append(out, r)
+	}
 	return out
 }
 

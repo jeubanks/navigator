@@ -47,10 +47,15 @@ const (
 	// good, so the collector may stay behind in uninterruptible sleep
 	// until the server returns: nav asks for it only when told to.
 	KindStatfs = "statfs"
+	// KindReadProbe reads up to MB mebibytes of each existing file in
+	// Paths with O_DIRECT (so the page cache does not answer) and reports
+	// the throughput. It only reads: it never creates, writes or
+	// truncates anything. Like statfs it may stay behind on a hung mount.
+	KindReadProbe = "readprobe"
 )
 
 // Kinds are the task kinds this protocol version defines.
-var Kinds = []string{KindNetns, KindCgroup, KindMounts, KindStatfs}
+var Kinds = []string{KindNetns, KindCgroup, KindMounts, KindStatfs, KindReadProbe}
 
 // Exit codes of the collector and of the scripts that run it.
 const (
@@ -86,6 +91,7 @@ type Task struct {
 	Paths     []string `json:"paths,omitempty"`
 	SampleS   int      `json:"sample_s,omitempty"`
 	TimeoutMS int      `json:"timeout_ms,omitempty"`
+	MB        int      `json:"mb,omitempty"`
 }
 
 // Response is the collector's answer.
@@ -202,4 +208,18 @@ type Statfs struct {
 	MS    int64  `json:"ms"`
 	Hung  bool   `json:"hung,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// ReadProbeResult maps a path to its read.
+type ReadProbeResult map[string]ReadProbe
+
+// ReadProbe is one timed read.
+type ReadProbe struct {
+	OK     bool    `json:"ok"`
+	Bytes  int64   `json:"bytes"`
+	MS     int64   `json:"ms"`
+	MiBps  float64 `json:"mib_per_s"`
+	Direct bool    `json:"direct"` // O_DIRECT was honoured
+	Hung   bool    `json:"hung,omitempty"`
+	Error  string  `json:"error,omitempty"`
 }

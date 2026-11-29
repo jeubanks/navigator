@@ -49,6 +49,8 @@ func Run(ctx context.Context, fs FS, req protocol.Request, build protocol.Build)
 			data = readMounts(ctx, fs, t.SampleS)
 		case protocol.KindStatfs:
 			data = readStatfs(t.Paths, t.TimeoutMS)
+		case protocol.KindReadProbe:
+			data = readProbe(t.Paths, t.MB, t.TimeoutMS)
 		default:
 			err = fmt.Errorf("unknown task kind %q", t.Kind)
 		}

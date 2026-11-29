@@ -43,6 +43,12 @@ type joinMount struct {
 	ReadOnly   bool   `json:"read_only,omitempty"`
 	ClientAddr string `json:"client_addr,omitempty"`
 	Slow       bool   `json:"slow,omitempty"`
+	Namespace  string `json:"namespace,omitempty"`
+	// RTT is the average round trip in ms per operation, from the sample
+	// when it had traffic, else since the mount; Calls is how many calls
+	// each average is over.
+	RTT   map[string]float64 `json:"rtt_ms,omitempty"`
+	Calls map[string]int64   `json:"calls,omitempty"`
 }
 
 type joinShare struct {
@@ -85,6 +91,8 @@ func (h *host) attachJoin(out []module.CheckResult, latency module.CheckResult) 
 		jm := joinMount{Type: m.Type, Server: m.Server, ServerAddr: m.ServerAddr, Remote: m.Remote, MountPoint: m.MountPoint,
 			Version: m.Version, Sec: m.Sec, ReadOnly: m.ReadOnly, ClientAddr: m.Options["clientaddr"]}
 		jm.Slow = latency.Status == module.StatusWarn && strings.Contains(latency.Message, m.MountPoint+" ")
+		jm.Namespace = m.Namespace
+		h.fillRTT(&jm, m)
 		d.Mounts = append(d.Mounts, jm)
 	}
 	if s := h.server; s != nil {
@@ -131,4 +139,31 @@ func joinOf(checks []module.CheckResult) (*joinData, bool) {
 		return &d, true
 	}
 	return nil, false
+}
+
+// fillRTT records each operation's average round trip for trends.
+func (h *host) fillRTT(jm *joinMount, m netfs.Mount) {
+	ops := map[string]netfs.OpStat{}
+	if m.Stats != nil {
+		for _, op := range latencyOps {
+			if o := m.Stats.Ops[op]; o.Ops >= minOpsForAverage {
+				ops[op] = o
+			}
+		}
+	}
+	if d := h.sample[m.Key()]; d != nil {
+		for _, op := range latencyOps {
+			if o := d.Ops[op]; o.Ops >= minOpsInSample {
+				ops[op] = o
+			}
+		}
+	}
+	if len(ops) == 0 {
+		return
+	}
+	jm.RTT, jm.Calls = map[string]float64{}, map[string]int64{}
+	for op, o := range ops {
+		jm.RTT[op] = o.AvgRTT()
+		jm.Calls[op] = o.Ops
+	}
 }

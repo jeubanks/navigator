@@ -132,3 +132,38 @@ func TestJoinTwoHosts(t *testing.T) {
 		t.Errorf("c1 export-match status %s", r.Status)
 	}
 }
+
+func TestLatencyTrend(t *testing.T) {
+	mk := func(rtt float64) []module.CheckResult {
+		return checksWithRTT(joinData{Mounts: []joinMount{{Type: "nfs4", Server: "nas", MountPoint: "/data", Remote: "/data"}}}, map[string]float64{"READ": rtt})
+	}
+	tgt := inventory.Target{Name: "c1"}
+	in := module.JoinInput{
+		Targets:  []module.TargetChecks{{Target: tgt, Module: "netfs", Checks: mk(12)}},
+		Previous: []module.TargetChecks{{Target: tgt, Module: "netfs", Checks: mk(2)}},
+	}
+	got := New().Join(in)
+	if len(got) != 1 || got[0].ID != CheckLatencyTrend || got[0].Status != module.StatusWarn || !strings.Contains(got[0].Message, "/data READ round trips rose from 2.0 ms to 12.0 ms") {
+		t.Fatalf("trend = %+v", got)
+	}
+	in.Targets[0].Checks = mk(3) // 1.5x and +1 ms: noise
+	if got := New().Join(in); len(got) != 1 || got[0].Status != module.StatusPass {
+		t.Errorf("small change = %+v", got)
+	}
+	in.Previous = nil
+	if got := New().Join(in); len(got) != 0 {
+		t.Errorf("no saved run = %+v", got)
+	}
+}
+
+func checksWithRTT(d joinData, rtt map[string]float64) []module.CheckResult {
+	out := checksWith(d)
+	m := out[0].Details[joinKey].(map[string]any)
+	ms := m["mounts"].([]any)
+	r := map[string]any{}
+	for k, v := range rtt {
+		r[k] = v
+	}
+	ms[0].(map[string]any)["rtt_ms"] = r
+	return out
+}

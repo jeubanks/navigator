@@ -125,3 +125,21 @@ func TestStatfsProbe(t *testing.T) {
 		t.Errorf("statfs = %+v", got)
 	}
 }
+
+func TestReadProbe(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "probe")
+	if err := os.WriteFile(p, make([]byte, 3<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := readProbe([]string{p, dir, filepath.Join(dir, "missing"), "rel"}, 2, 5000)
+	if r := got[p]; !r.OK || r.Bytes != 2<<20 || r.MiBps <= 0 {
+		t.Errorf("probe = %+v", r)
+	}
+	if got[dir].OK || got[filepath.Join(dir, "missing")].OK || got["rel"].Error == "" {
+		t.Errorf("bad paths = %+v", got)
+	}
+	if b, err := os.ReadFile(p); err != nil || len(b) != 3<<20 {
+		t.Error("the probe changed the file")
+	}
+}

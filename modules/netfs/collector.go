@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -60,6 +61,10 @@ func (h *host) runCollector(ctx context.Context, env *module.Env, x exec, checks
 	}
 	tasks := []protocol.Task{{ID: "mounts", Kind: protocol.KindMounts, SampleS: h.sampleSecs}}
 	if checks {
+		if paths := h.readPaths(stringsVar(vars, "netfs_read_probe")); len(paths) > 0 {
+			tasks = append(tasks, protocol.Task{ID: "readprobe", Kind: protocol.KindReadProbe, Paths: paths,
+				MB: intVar(vars, "netfs_read_probe_mb", 64), TimeoutMS: 1000 * intVar(vars, "netfs_read_probe_timeout_s", 30)})
+		}
 		if paths := h.statPaths(stringsVar(vars, "netfs_probe_mounts")); len(paths) > 0 {
 			tasks = append(tasks, protocol.Task{ID: "statfs", Kind: protocol.KindStatfs, Paths: paths,
 				TimeoutMS: 1000 * intVar(vars, "nfs_probe_timeout_s", defaultProbeTimeoS)})
@@ -85,6 +90,8 @@ func (h *host) runCollector(ctx context.Context, env *module.Env, x exec, checks
 			}
 		case "statfs":
 			_ = json.Unmarshal(r.Data, &h.statfs)
+		case "readprobe":
+			_ = json.Unmarshal(r.Data, &h.reads)
 		}
 	}
 	if !p.AsRoot && h.uid != 0 {
@@ -163,6 +170,68 @@ func (h *host) addNamespaces(mr protocol.MountsResult) {
 			h.collector.Namespaces++
 		}
 	}
+}
+
+// readPaths are the netfs_read_probe files nav may read: absolute, clean,
+// on a network mount of this host whose server has not stopped answering.
+func (h *host) readPaths(want []string) []string {
+	down := netfs.Unanswered(h.events)
+	var out []string
+	for _, p := range want {
+		if !strings.HasPrefix(p, "/") || filepath.Clean(p) != p {
+			h.readRefused = append(h.readRefused, p+": not a clean absolute path")
+			continue
+		}
+		var on *netfs.Mount
+		for _, m := range append(append([]netfs.Mount{}, h.mounts...), h.smb.mounts...) {
+			if m.Namespace == "" && strings.HasPrefix(p, strings.TrimSuffix(m.MountPoint, "/")+"/") {
+				if on == nil || len(m.MountPoint) > len(on.MountPoint) {
+					mm := m
+					on = &mm
+				}
+			}
+		}
+		switch {
+		case on == nil:
+			h.readRefused = append(h.readRefused, p+": not on an NFS or SMB mount of this host")
+			continue
+		case !down[on.Server].IsZero() || !down[on.ServerAddr].IsZero():
+			h.readRefused = append(h.readRefused, p+": its server is not responding, so nav will not touch the mount")
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func (h *host) checkReadProbe(minMiBps float64) module.CheckResult {
+	v := newVerdict()
+	for _, why := range h.readRefused {
+		v.add(module.StatusWarn, "not read: %s", why)
+	}
+	var ok []string
+	for _, p := range sortedKeys(h.reads) {
+		r := h.reads[p]
+		switch {
+		case r.Hung:
+			v.add(module.StatusFail, "reading %s did not finish within %d ms: the mount is stuck (nav's collector stays behind until the server answers)", p, r.MS)
+		case !r.OK:
+			v.add(module.StatusWarn, "reading %s failed: %s (nav never creates or writes the probe file; make one with dd if=/dev/urandom)", p, r.Error)
+		case minMiBps > 0 && r.MiBps < minMiBps:
+			v.add(module.StatusWarn, "%s read at %.0f MiB/s, under netfs_read_min_mibps %.0f", p, r.MiBps, minMiBps)
+		default:
+			note := ""
+			if !r.Direct {
+				note = ", cached (O_DIRECT refused)"
+			}
+			ok = append(ok, fmt.Sprintf("%s at %.0f MiB/s (%d MiB in %d ms%s)", p, r.MiBps, r.Bytes>>20, r.MS, note))
+		}
+	}
+	r := v.result("netfs.read-probe", "read "+strings.Join(ok, ", "))
+	if len(v.notes) > 0 && len(ok) > 0 {
+		r.Message += "; read " + strings.Join(ok, ", ")
+	}
+	return r
 }
 
 func (h *host) checkStatProbe(warnMS float64) module.CheckResult {
