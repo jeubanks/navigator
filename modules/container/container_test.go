@@ -218,3 +218,52 @@ func TestNormRef(t *testing.T) {
 		}
 	}
 }
+
+func TestMapNavdev(t *testing.T) {
+	rec := loadRecording(t)
+	withNow(t, rec.RecordedAt)
+	o, err := New().Map(context.Background(), newEnv(&replay{rec: rec}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Device.Name != "navdev" || len(o.Neighbors) != 1 {
+		t.Fatalf("observations = %+v", o)
+	}
+	n := o.Neighbors[0]
+	// Without the collector the container sits on its bridge.
+	if n.Identity != "navdev/web" || n.LocalInterface != "docker0" || n.Address != "172.17.0.2" || n.Capabilities[0] != "container" {
+		t.Errorf("neighbor = %+v", n)
+	}
+	if len(o.Notes) == 0 {
+		t.Error("no note about the veth needing the collector")
+	}
+}
+
+func TestForwardingRules(t *testing.T) {
+	rec := loadRecording(t)
+	withNow(t, rec.RecordedAt)
+	got := checksByID(t, mustCheck(t, rec, map[string]any{"sudo": true}))
+	if r := got["container.forwarding"]; r.Status != module.StatusPass {
+		t.Errorf("forwarding with Docker's nftables tables present: %s %s", r.Status, r.Message)
+	}
+	key := "sudo -n sh -c " + shellQuote(CmdNftTables)
+	c, ok := rec.Commands[key]
+	if !ok {
+		t.Fatalf("no recording of %q", key)
+	}
+	c.Stdout = "table inet firewalld\n"
+	rec.Commands[key] = c
+	got = checksByID(t, mustCheck(t, rec, map[string]any{"sudo": true}))
+	if r := got["container.forwarding"]; r.Status != module.StatusFail || !strings.Contains(r.Message, "docker-bridges tables are gone") {
+		t.Errorf("forwarding without them: %s %s", r.Status, r.Message)
+	}
+}
+
+func mustCheck(t *testing.T, rec *recording, vars map[string]any) []module.CheckResult {
+	t.Helper()
+	rs, err := New().Check(context.Background(), newEnv(&replay{rec: rec}, vars))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rs
+}

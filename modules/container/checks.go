@@ -72,10 +72,11 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		h.checkSubnets(ctx, x),
 		h.checkMTU(ctx, x),
 		h.checkDNS(),
-		h.checkForwarding(),
+		h.checkForwarding(ctx, x),
 		h.checkDisk(ctx, x, floatVar(vars, "fs_warn_pct", defaultFSWarnPct), floatVar(vars, "fs_fail_pct", defaultFSFailPct)),
 		h.checkLogs(ctx, x, intVar(vars, "container_log_max_mb", defaultLogMaxMB)),
 	)
+	h.attachJoin(out)
 	return out, nil
 }
 
@@ -472,7 +473,13 @@ func (h *host) checkSubnets(ctx context.Context, x exec) module.CheckResult {
 	return v.result("container.subnets", fmt.Sprintf("%d container subnets clear of the host's routes and each other", len(nets)))
 }
 
-func (h *host) checkForwarding() module.CheckResult {
+// Commands that read Docker's firewall rules (root).
+const (
+	CmdIptablesForward = "iptables -S FORWARD"
+	CmdNftTables       = "nft list tables"
+)
+
+func (h *host) checkForwarding(ctx context.Context, x exec) module.CheckResult {
 	v := newVerdict()
 	checked := false
 	for _, s := range h.snaps {
@@ -483,6 +490,24 @@ func (h *host) checkForwarding() module.CheckResult {
 		checked = true
 		if !*f {
 			v.add(module.StatusFail, "%s reports IPv4 forwarding off: containers on bridge networks cannot reach other hosts (set net.ipv4.ip_forward = 1 in /etc/sysctl.d)", s.Runtime.ID)
+		}
+		// Docker's own rules: a firewall reload or an nft flush can remove
+		// them, after which container traffic is dropped or not NATed.
+		fb := s.Runtime.FirewallBackend
+		if s.Runtime.Name != "docker" || fb == "" || !x.sudo && x.uid != 0 {
+			continue
+		}
+		switch {
+		case strings.Contains(fb, "nftables"):
+			out, err := x.run(ctx, CmdNftTables, true)
+			if err == nil && !strings.Contains(out, "docker-bridges") {
+				v.add(module.StatusFail, "Docker uses nftables but its docker-bridges tables are gone (nft flush or firewall reload?): restart docker")
+			}
+		case strings.Contains(fb, "iptables"):
+			out, err := x.run(ctx, CmdIptablesForward, true)
+			if err == nil && strings.Contains(out, "-P FORWARD DROP") && !strings.Contains(out, "DOCKER") {
+				v.add(module.StatusFail, "the FORWARD chain drops by default and has no DOCKER rules (wiped by a firewall reload?): restart docker")
+			}
 		}
 	}
 	if !checked {
@@ -540,6 +565,7 @@ func (h *host) checkMTU(ctx context.Context, x exec) module.CheckResult {
 		}
 	}
 	up := mtus[uplink]
+	h.uplink, h.uplinkMTU = uplink, up
 	if up == 0 {
 		return skip("container.mtu", "the host's default route interface was not found")
 	}

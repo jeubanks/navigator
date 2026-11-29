@@ -140,6 +140,7 @@ type inspect struct {
 			IPAddress   string
 			IPPrefixLen int
 			Gateway     string
+			MacAddress  string
 		}
 	}
 	Mounts []struct {
@@ -225,7 +226,7 @@ func (r *inspect) container(redact bool) Container {
 		c.Limits.Pids = *p
 	}
 	for name, n := range r.NetworkSettings.Networks {
-		a := Attach{Network: name, Gateway: n.Gateway}
+		a := Attach{Network: name, Gateway: n.Gateway, MAC: n.MacAddress}
 		if n.IPAddress != "" {
 			a.Address = n.IPAddress + "/" + strconv.Itoa(n.IPPrefixLen)
 		}
@@ -425,6 +426,7 @@ type apiInfo struct {
 	CgroupDriver    string
 	CgroupVersion   string
 	IPv4Forwarding  *bool
+	FirewallBackend struct{ Driver string }
 	NCPU            int
 	MemTotal        int64
 	SecurityOptions []string
@@ -486,6 +488,7 @@ func fillRuntime(rt *Runtime, version, info []byte) {
 	rt.DataRoot, rt.StorageDriver, rt.LogDriver = ai.DockerRootDir, ai.Driver, ai.LoggingDriver
 	rt.CgroupDriver, rt.CgroupVersion = ai.CgroupDriver, ai.CgroupVersion
 	rt.IPv4Forwarding, rt.CPUs, rt.MemTotal = ai.IPv4Forwarding, ai.NCPU, ai.MemTotal
+	rt.FirewallBackend = ai.FirewallBackend.Driver
 	if rt.Version == "" {
 		rt.Version = ai.ServerVersion
 	}
