@@ -46,8 +46,10 @@ type Runtime struct {
 	CgroupDriver   string `json:"cgroup_driver,omitempty"`
 	CgroupVersion  string `json:"cgroup_version,omitempty"`
 	IPv4Forwarding *bool  `json:"ipv4_forwarding,omitempty"`
-	CPUs           int    `json:"cpus,omitempty"`
-	MemTotal       int64  `json:"mem_total_bytes,omitempty"`
+	// FirewallBackend is Docker's: iptables, nftables, or with +firewalld.
+	FirewallBackend string `json:"firewall_backend,omitempty"`
+	CPUs            int    `json:"cpus,omitempty"`
+	MemTotal        int64  `json:"mem_total_bytes,omitempty"`
 }
 
 // Container is one container, running or not.
@@ -110,6 +112,7 @@ type Attach struct {
 	Network string `json:"network"`
 	Address string `json:"address,omitempty"` // CIDR
 	Gateway string `json:"gateway,omitempty"`
+	MAC     string `json:"mac,omitempty"`
 }
 
 // Port is a published port.

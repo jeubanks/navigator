@@ -335,6 +335,8 @@ func neighborRole(n Neighbor) Role {
 		caps[strings.ToLower(c)] = true
 	}
 	switch {
+	case caps["container"]:
+		return RoleContainer
 	case caps["wlan-ap"] || caps["wlan"]:
 		return RoleAP
 	case caps["bridge"] || caps["switch"]:

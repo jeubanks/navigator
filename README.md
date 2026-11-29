@@ -76,8 +76,11 @@ runtimes that are installed but down, crashed or restart-looping
 containers, OOM kills, health checks, ports published on all addresses
 (and where Docker's rules let them past firewalld or ufw), privileged
 containers and socket mounts, stale or old images, limits, container
-subnets that overlap the host's routes, IPv4 forwarding, storage and
-unbounded logs. With `collector_push: true`
+subnets that overlap the host's routes (and, through the saved map,
+other devices' addresses), IPv4 forwarding and Docker's firewall rules,
+storage and unbounded logs. Containers appear in `nav map` behind their
+host's veth or bridge, and their MTU is checked against the switch port
+the host plugs into. With `collector_push: true`
 nav also copies a 1.2 MB Linux helper (`nav-collector`) to the host, runs
 it once (as root through sudo when allowed) and it deletes itself; it reads
 each container's interfaces, MTU, routes and DNS from inside its network

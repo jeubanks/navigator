@@ -49,7 +49,7 @@ func (*Module) Info() module.Info {
 // CmdProbe finds runtimes in one round trip: the login user's UID, which
 // CLIs exist, which sockets exist and whether this user may use them, and
 // the state of the units that matter.
-const CmdProbe = `echo "uid=$(id -u)"; ` +
+const CmdProbe = `echo "uid=$(id -u)"; echo "host=$(hostname)"; ` +
 	`for b in docker podman; do command -v "$b" >/dev/null 2>&1 && echo "bin=$b"; done; ` +
 	`for s in /run/docker.sock /var/run/docker.sock /run/podman/podman.sock "/run/user/$(id -u)/podman/podman.sock"; do ` +
 	`if [ -S "$s" ]; then if [ -r "$s" ] && [ -w "$s" ]; then echo "sock=$s rw"; else echo "sock=$s denied"; fi; fi; done; ` +
@@ -57,10 +57,11 @@ const CmdProbe = `echo "uid=$(id -u)"; ` +
 
 // probe is CmdProbe's result.
 type probe struct {
-	uid     int
-	bins    map[string]bool
-	sockets map[string]bool // path -> usable by the login user
-	units   map[string]unit
+	uid      int
+	hostname string
+	bins     map[string]bool
+	sockets  map[string]bool // path -> usable by the login user
+	units    map[string]unit
 }
 
 type unit struct{ load, active, file string }
@@ -91,6 +92,8 @@ func parseProbe(s string) probe {
 			if n, err := strconv.Atoi(v); err == nil {
 				p.uid = n
 			}
+		case "host":
+			p.hostname = v
 		case "bin":
 			p.bins[v] = true
 		case "sock":
@@ -171,6 +174,10 @@ type host struct {
 	// host's own namespace as it read it.
 	collector collectorRun
 	hostNetns *protocol.Netns
+	// uplink is the host's default-route interface and its MTU, set by
+	// container.mtu.
+	uplink    string
+	uplinkMTU int
 }
 
 // exec runs commands, as root through sudo when asked and allowed.

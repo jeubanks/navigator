@@ -53,7 +53,10 @@ const (
 	RoleAP      Role = "ap"
 	RoleHost    Role = "host"
 	RoleK8sNode Role = "k8s-node"
-	RoleUnknown Role = "unknown"
+	// RoleContainer is a container behind its host's bridge (reported by
+	// the container module, never managed by itself).
+	RoleContainer Role = "container"
+	RoleUnknown   Role = "unknown"
 )
 
 // Interface is one interface of the observing device.
