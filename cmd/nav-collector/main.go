@@ -45,11 +45,30 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 65
 	}
 	agent.Harden()
+	// Namespace and root handles first: once Landlock is on, even root
+	// may not open another process's /proc/<pid>/ns/* or root.
+	pre := agent.Prepare("", req)
+	defer pre.Close()
 	// From here on the kernel forbids the collector any file write and,
 	// on Linux 6.7 and later, any TCP socket.
-	sandbox, err := agent.Lockdown()
-	if err != nil {
-		sandbox = "none: " + err.Error()
+	sb, lockErr := agent.Lockdown()
+	if lockErr != nil {
+		sb.LandlockErr = lockErr.Error()
+	}
+	// Then what Landlock cannot stop: other sockets, exec, mount, ptrace,
+	// signals, and capabilities beyond what the tasks need.
+	capErr, secErr := agent.Restrict()
+	sb.Caps, sb.Seccomp = capErr == nil, secErr == nil
+	if capErr != nil {
+		sb.CapsErr = capErr.Error()
+	}
+	if secErr != nil {
+		sb.SeccompErr = secErr.Error()
+	}
+	sandbox := sb.String()
+	if err := agent.CheckSandbox(req.Sandbox, sb, lockErr); err != nil {
+		_, _ = fmt.Fprintln(stderr, "nav-collector:", err)
+		return protocol.ExitSandbox
 	}
 	limits := req.Limits
 	if limits.Procs > 0 {
@@ -64,13 +83,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	debug.SetMemoryLimit(int64(limits.MaxRSSMB) << 20 / 4)
 	go agent.Watchdog(int64(limits.MaxRSSMB)<<20, stderr)
 
-	deadline := req.Deadline
-	if deadline.IsZero() || time.Until(deadline) > 10*time.Minute {
-		deadline = time.Now().Add(60 * time.Second)
-	}
+	deadline := time.Now().Add(timeoutFor(req, time.Now()))
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	resp := agent.Run(ctx, "", req, build)
+	resp := agent.Run(ctx, "", req, build, pre)
 	resp.Sandbox = sandbox
 	out := encode(resp, limits.MaxOutputMB<<20)
 	if _, err := stdout.Write(out); err != nil {
@@ -80,6 +96,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return protocol.ExitTruncated
 	}
 	return protocol.ExitOK
+}
+
+// timeoutFor is how long to run. TimeoutMS counts from now on this
+// host's clock, so a skewed clock does not matter; an old nav's absolute
+// Deadline is the fallback. Either is capped at protocol.MaxTimeout, and
+// nothing usable means 60 seconds.
+func timeoutFor(req protocol.Request, now time.Time) time.Duration {
+	d := 60 * time.Second
+	switch {
+	case req.TimeoutMS > 0:
+		d = time.Duration(req.TimeoutMS) * time.Millisecond
+	case !req.Deadline.IsZero() && req.Deadline.After(now):
+		d = req.Deadline.Sub(now)
+	}
+	return min(d, protocol.MaxTimeout)
 }
 
 func readRequest(path string, stdin io.Reader) (protocol.Request, error) {

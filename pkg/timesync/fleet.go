@@ -217,16 +217,20 @@ func entries(st *Status) []string {
 }
 
 // upstream follows sources that are other targets to their own sources,
-// so a host syncing from the core switch agrees with the switch.
-func upstream(m Member, byName map[string]Member, seen map[string]bool) []string {
-	if seen[m.Target] {
+// so a host syncing from the core switch agrees with the switch. path holds
+// the targets on the current chain only, to stop at cycles: sibling
+// branches that reach the same target (sw1 and sw2 both syncing from the
+// router) each resolve it in full.
+func upstream(m Member, byName map[string]Member, path map[string]bool) []string {
+	if path[m.Target] {
 		return nil
 	}
-	seen[m.Target] = true
+	path[m.Target] = true
+	defer delete(path, m.Target)
 	var out []string
 	for _, e := range entries(m.Status) {
 		if other, ok := byName[e]; ok && other.Target != m.Target && other.Status != nil && other.Status.Daemon != "" {
-			if up := upstream(other, byName, seen); len(up) > 0 {
+			if up := upstream(other, byName, path); len(up) > 0 {
 				out = append(out, up...)
 				continue
 			}

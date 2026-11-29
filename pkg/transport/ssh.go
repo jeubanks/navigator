@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -661,12 +660,13 @@ func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
 func (t *sshTransport) run(ctx context.Context, cmd, stdin string) (Result, error) {
 	res, err := t.runOnce(ctx, cmd, stdin)
 	var missing *ssh.ExitMissingError
-	if stdin == "" && errors.As(err, &missing) && ctx.Err() == nil {
+	if stdin == "" && Retryable(ctx) && errors.As(err, &missing) && ctx.Err() == nil {
 		// The session closed without an exit status: sshd tore it down
 		// (seen once on a Rocky host with three modules reading at
-		// once), so the command's output cannot be trusted. Commands
-		// without stdin are read-only, so run it again once. Commands
-		// with stdin (sudo passwords, the collector) are not repeated.
+		// once), so the command's output cannot be trusted. Run it again
+		// once. Commands with stdin (sudo passwords, uploads) and
+		// commands marked WithoutRetry (the root collector script, which
+		// "sudo -n" runs without stdin) are not repeated.
 		res, err = t.runOnce(ctx, cmd, stdin)
 	}
 	return res, err
@@ -686,8 +686,9 @@ func (t *sshTransport) runOnce(ctx context.Context, cmd, stdin string) (Result, 
 	}
 	defer func() { _ = sess.Close() }()
 
-	var out, errb bytes.Buffer
-	sess.Stdout, sess.Stderr = &out, &errb
+	oc := newOutputCap(ctx)
+	out, errb := &oc.stdout, &oc.err
+	sess.Stdout, sess.Stderr = out, errb
 	if stdin != "" {
 		sess.Stdin = strings.NewReader(stdin)
 	}
@@ -701,6 +702,15 @@ func (t *sshTransport) runOnce(ctx context.Context, cmd, stdin string) (Result, 
 		_ = sess.Close()
 		<-done //nolint:errcheck // wait for Run to return; its error is the kill's
 		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, ctx.Err()
+	case <-oc.over:
+		_ = sess.Signal(ssh.SIGKILL)
+		_ = sess.Close()
+		<-done //nolint:errcheck // wait for Run to return; its error is the kill's
+		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, fmt.Errorf("%s: %w", t.name, oc.error())
+	}
+	if oc.exceeded() {
+		// Run finished just as the limit was passed: the output is cut.
+		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, fmt.Errorf("%s: %w", t.name, oc.error())
 	}
 
 	res := Result{Stdout: out.String(), Stderr: errb.String()}

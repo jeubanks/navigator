@@ -20,19 +20,22 @@ const (
 	CmdTestparm    = "testparm -s --suppress-prompt"
 	CmdSmbstatus   = "smbstatus -j"
 	CmdWbinfoTrust = "wbinfo -t"
-	CmdADSTestjoin = "net ads testjoin"
+	// CmdADSTestjoin is net ads testjoin, bounded by adsTimeoutS:
+	// bounded(adsTimeoutS, "net ads testjoin").
+	CmdADSTestjoin = `sh -c 't=; command -v timeout >/dev/null 2>&1 && t="timeout -k 2 30"; exec $t net ads testjoin'`
 	// CmdSambaSELinux reads the mode and the booleans that let smbd share
 	// any directory.
 	CmdSambaSELinux = "getenforce 2>/dev/null; getsebool samba_export_all_rw samba_export_all_ro 2>/dev/null; true"
 )
 
-// CmdFileModes prints "mode owner path" for local files.
+// CmdFileModes prints "mode owner path" for local files, bounded by
+// pathTimeoutS.
 func CmdFileModes(paths []string) string {
 	q := make([]string, len(paths))
 	for i, p := range paths {
 		q[i] = shellQuote(p)
 	}
-	return "stat -c '%a %U %n' " + strings.Join(q, " ")
+	return bounded(pathTimeoutS, "stat -c '%a %U %n' "+strings.Join(q, " "))
 }
 
 // smbClient is what was read about SMB mounts.
@@ -42,12 +45,15 @@ type smbClient struct {
 	servers  []netfs.CIFSServer // nil when DebugData was not readable
 	stats    *netfs.CIFSStats
 	credMode map[string]string // credentials file -> "mode owner"
+	credHung bool              // stat of the credentials files timed out
 	notRead  map[string]string
+	network  []string // every network mount point, ignored ones included
 }
 
 func (h *host) readSMB(ctx context.Context, x exec, network []string) {
 	c := &h.smb
 	c.notRead = map[string]string{}
+	c.network = network
 	// DebugData shows its connections only to root on current kernels.
 	if res, err := x.run(ctx, CmdCIFSDebug, x.sudo); err == nil && res.ExitCode == 0 {
 		c.servers = netfs.ParseCIFSDebug(res.Stdout)
@@ -61,7 +67,7 @@ func (h *host) readSMB(ctx context.Context, x exec, network []string) {
 	}
 	var creds []string
 	for _, e := range c.fstab {
-		if p := e.Options["credentials"]; strings.HasPrefix(p, "/") && !underAny(p, network) {
+		if p := credFile(e); strings.HasPrefix(p, "/") && !underAny(p, network) {
 			creds = append(creds, p)
 		}
 	}
@@ -69,15 +75,44 @@ func (h *host) readSMB(ctx context.Context, x exec, network []string) {
 	creds = compact(creds)
 	if len(creds) > 0 {
 		c.credMode = map[string]string{}
-		if res, err := x.run(ctx, CmdFileModes(creds), false); err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
-				f := strings.SplitN(line, " ", 3)
-				if len(f) == 3 {
-					c.credMode[f[2]] = f[0] + " " + f[1]
-				}
+		c.statCreds(ctx, x, creds, false)
+		// The usual place, /root, is closed to the login user: ask root
+		// for what the user could not see.
+		var missing []string
+		for _, p := range creds {
+			if _, ok := c.credMode[p]; !ok {
+				missing = append(missing, p)
 			}
 		}
+		if len(missing) > 0 && x.sudo {
+			c.statCreds(ctx, x, missing, true)
+		}
 	}
+}
+
+func (c *smbClient) statCreds(ctx context.Context, x exec, paths []string, root bool) {
+	res, err := x.run(ctx, CmdFileModes(paths), root)
+	if err != nil {
+		return
+	}
+	if timedOut(res.ExitCode) {
+		c.credHung = true
+	}
+	for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+		f := strings.SplitN(line, " ", 3)
+		if len(f) == 3 {
+			c.credMode[f[2]] = f[0] + " " + f[1]
+		}
+	}
+}
+
+// credFile is an fstab entry's credentials file; mount.cifs also takes
+// cred= for it.
+func credFile(e netfs.FstabEntry) string {
+	if p := e.Options["credentials"]; p != "" {
+		return p
+	}
+	return e.Options["cred"]
 }
 
 func underAny(p string, mounts []string) bool {
@@ -164,12 +199,27 @@ func (h *host) checkSMBSecurity(requireSeal bool) module.CheckResult {
 		}
 	}
 	for _, e := range h.smb.fstab {
-		if _, ok := e.Options["password"]; ok {
+		_, pw := e.Options["password"]
+		_, pass := e.Options["pass"]
+		if pw || pass {
 			v.add(module.StatusFail, "fstab has the password for %s in plain text (anyone can read /etc/fstab); use credentials= with a 0600 file", e.File)
 		}
-		p := e.Options["credentials"]
+		p := credFile(e)
+		if !strings.HasPrefix(p, "/") {
+			continue
+		}
 		mode, ok := h.smb.credMode[p]
-		if p == "" || !ok {
+		if !ok {
+			// Not read: on a network mount (never opened), or not
+			// visible to this user. Unchecked is not private.
+			why := "nav could not read its mode; set vars.sudo or become_credentials"
+			switch {
+			case underAny(p, h.smb.network):
+				why = "it is on a network mount, which nav never opens"
+			case h.smb.credHung:
+				why = fmt.Sprintf("stat did not answer within %ds (a symlink into a hung network mount?)", pathTimeoutS)
+			}
+			v.add(module.StatusWarn, "credentials file %s for %s not checked: %s", p, e.File, why)
 			continue
 		}
 		perm, owner, _ := strings.Cut(mode, " ")
@@ -208,7 +258,12 @@ func (h *host) checkSMBReconnects() module.CheckResult {
 		}
 	}
 	dedupe(v)
-	return v.result("smb.reconnects", "SMB connections are up with no reconnects")
+	r := v.result("smb.reconnects", "SMB connections are up with no reconnects")
+	if why, ok := h.unavailable["kernel log"]; ok && r.Status == module.StatusPass {
+		// The cifs counters still count; only the log's messages are missing.
+		r.Message += " (kernel log not read: " + why + ")"
+	}
+	return r
 }
 
 func (h *host) checkSMBReachable() module.CheckResult {
@@ -246,7 +301,7 @@ type samba struct {
 	errors   []string
 	sessions []netfs.SmbSession
 	trust    string // wbinfo -t result: ok, failed, or ""
-	join     string // net ads testjoin: ok, failed, or ""
+	join     string // net ads testjoin: ok, failed, timeout, or ""
 	paths    map[string]pathInfo
 	space    map[string]dfUse
 	selinux  string
@@ -308,6 +363,9 @@ func gatherSamba(ctx context.Context, x exec, network []string) *samba {
 		}
 		if r, err := x.run(ctx, CmdADSTestjoin, x.sudo); err == nil {
 			s.join = map[bool]string{true: "ok", false: "failed: " + firstLine(r.Stdout+r.Stderr)}[r.ExitCode == 0]
+			if timedOut(r.ExitCode) {
+				s.join = "timeout"
+			}
 		}
 	}
 	if out, err := x.out(ctx, CmdSambaSELinux); err == nil {
@@ -315,7 +373,7 @@ func gatherSamba(ctx context.Context, x exec, network []string) *samba {
 	}
 	var paths []string
 	for _, name := range s.conf.Shares() {
-		p := s.conf[name]["path"]
+		p := s.conf.Share(name)["path"]
 		if strings.HasPrefix(p, "/") && !strings.Contains(p, "%") && !underAny(p, network) {
 			paths = append(paths, p)
 		}
@@ -323,17 +381,23 @@ func gatherSamba(ctx context.Context, x exec, network []string) *samba {
 	sort.Strings(paths)
 	paths = compact(paths)
 	if len(paths) > 0 {
-		readPaths(ctx, x, paths, s.paths, s.space)
+		readLocalPaths(ctx, x, paths, s.paths, s.space, s.notRead)
 	}
 	return s
 }
 
-// readPaths fills existence, SELinux labels and space for local paths.
-func readPaths(ctx context.Context, x exec, paths []string, info map[string]pathInfo, space map[string]dfUse) {
+// readLocalPaths fills existence, SELinux labels and space for local
+// paths. A path or df that did not answer in time is noted in notRead
+// and left unjudged.
+func readLocalPaths(ctx context.Context, x exec, paths []string, info map[string]pathInfo, space map[string]dfUse, notRead map[string]string) {
 	if out, err := x.out(ctx, CmdExportPaths(paths)); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 			f := strings.SplitN(line, " ", 3)
-			if len(f) == 3 {
+			switch {
+			case len(f) != 3:
+			case f[0] == "timeout":
+				notRead["path "+f[2]] = fmt.Sprintf("no answer within %ds (a symlink into a hung network mount?)", pathTimeoutS)
+			default:
 				info[f[2]] = pathInfo{exists: f[0] == "dir", label: f[1]}
 			}
 		}
@@ -347,11 +411,17 @@ func readPaths(ctx context.Context, x exec, paths []string, info map[string]path
 	if len(have) == 0 {
 		return
 	}
-	out, err := x.out(ctx, CmdExportDf(have))
-	if err != nil {
+	res, err := x.run(ctx, CmdExportDf(have), false)
+	switch {
+	case err != nil:
+		return
+	case timedOut(res.ExitCode):
+		notRead["space"] = fmt.Sprintf("df did not finish within %ds", pathTimeoutS)
+		return
+	case res.ExitCode != 0:
 		return
 	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
+	lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
 	if len(lines) != len(have)+1 {
 		return
 	}
@@ -449,7 +519,7 @@ func (s *samba) checkShares() module.CheckResult {
 	shares := s.conf.Shares()
 	sort.Strings(shares)
 	for _, name := range shares {
-		p := s.conf[name]
+		p := s.conf.Share(name) // with what [global] sets for every share
 		path := p["path"]
 		// Samba's default is read only = yes; testparm prints it only when changed.
 		writable := strings.EqualFold(p["read only"], "no") || netfs.Yes(p["writable"]) || netfs.Yes(p["writeable"])
@@ -521,6 +591,9 @@ func (s *samba) checkDomain(h *host) module.CheckResult {
 	if strings.HasPrefix(s.join, "failed") {
 		v.add(module.StatusFail, "net ads testjoin failed: %s", strings.TrimPrefix(s.join, "failed: "))
 	}
+	if s.join == "timeout" {
+		v.add(module.StatusWarn, "net ads testjoin did not answer within %ds: the domain controller may be unreachable", adsTimeoutS)
+	}
 	if h.identity().ntpSynced == "no" {
 		v.add(module.StatusWarn, "the clock is not NTP-synchronized; Kerberos fails beyond 5 minutes of skew")
 	}
@@ -545,6 +618,9 @@ func (s *samba) checkFirewall(srv *server) module.CheckResult {
 		if !allowed {
 			v.add(module.StatusFail, "firewalld is active and no zone that carries clients allows samba (445/tcp)")
 		}
+	}
+	if srv.firewall == "ufw" && !ufwAllows(srv.ufwStatus, 445, "Samba", "CIFS") {
+		v.add(module.StatusFail, "ufw is active and does not allow 445/tcp (ufw allow Samba)")
 	}
 	return v.result("samba.firewall", srv.firewall+" allows SMB")
 }

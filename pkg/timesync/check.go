@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/jeubanks/navigator/pkg/module"
@@ -166,6 +167,16 @@ func checkSync(id string, st *Status, o Options) module.CheckResult {
 		}
 		problems = append([]string{why}, problems...)
 	}
+	// A running daemon whose state could not be read is not a pass: say
+	// what failed.
+	if !unsynced && st.Synchronized == nil && st.OffsetMS == nil && st.Stratum == 0 && st.Leap == "" {
+		r.Status = module.StatusWarn
+		r.Message = "cannot tell whether " + st.Daemon + " is synchronized"
+		if why := unavailable(st, "clock"); why != "" {
+			r.Message += ": " + why
+		}
+		return r
+	}
 	if st.OffsetMS != nil && !unsynced {
 		off := math.Abs(*st.OffsetMS)
 		r.Details["offset_ms"] = *st.OffsetMS
@@ -260,6 +271,10 @@ func checkSources(id string, st *Status, o Options) module.CheckResult {
 		return r
 	}
 	if len(st.Sources) == 0 {
+		if why := unavailable(st, "clock", "tracking", "ntpq rv"); why != "" && len(st.Configured) == 0 {
+			r.Status, r.Message = module.StatusSkip, "cannot read the NTP sources: "+why
+			return r
+		}
 		if len(st.Configured) == 0 {
 			r.Status, r.Message = module.StatusFail, "no NTP servers configured"
 			return r
@@ -433,3 +448,20 @@ func rank(s module.Status) int {
 
 // absMS is FormatMS of the magnitude, without a sign.
 func absMS(v float64) string { return strings.TrimPrefix(FormatMS(math.Abs(v)), "+") }
+
+// unavailable joins the reasons in st.Unavailable, except the skipped
+// keys, in key order.
+func unavailable(st *Status, skip ...string) string {
+	var keys []string
+	for k := range st.Unavailable {
+		if !slices.Contains(skip, k) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + ": " + st.Unavailable[k]
+	}
+	return strings.Join(parts, "; ")
+}

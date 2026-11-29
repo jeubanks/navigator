@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -20,6 +21,12 @@ func AppendTargets(src []byte, targets []Target, comments [][]string) ([]byte, e
 	var doc yaml.Node
 	if err := yaml.Unmarshal(src, &doc); err != nil {
 		return nil, fmt.Errorf("parse inventory: %w", err)
+	}
+	// A file saved with CRLF (Windows editors) gets CRLF on the new lines
+	// too, so it does not end up with mixed line endings.
+	nl := "\n"
+	if bytes.Contains(src, []byte("\r\n")) {
+		nl = "\r\n"
 	}
 	lines := strings.SplitAfter(string(src), "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -90,15 +97,15 @@ func AppendTargets(src []byte, targets []Target, comments [][]string) ([]byte, e
 	}
 	out := slices.Clone(lines[:insert])
 	if n := len(out); n > 0 && !strings.HasSuffix(out[n-1], "\n") {
-		out[n-1] += "\n"
+		out[n-1] += nl
 	}
 	if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) != "" && strings.TrimSpace(out[n-1]) != "targets:" && header == "" {
-		out = append(out, "\n")
+		out = append(out, nl)
 	}
-	out = append(out, b.String())
+	out = append(out, strings.ReplaceAll(b.String(), "\n", nl))
 	if insert < len(lines) {
 		if strings.TrimSpace(lines[insert]) != "" {
-			out = append(out, "\n")
+			out = append(out, nl)
 		}
 		out = append(out, lines[insert:]...)
 	}
@@ -109,12 +116,27 @@ func AppendTargets(src []byte, targets []Target, comments [][]string) ([]byte, e
 	return res, nil
 }
 
+// commentText makes c safe to write after "# " on one line. Comments
+// can carry text a device sent over the network (an MNDP board name, an
+// SNMP sysDescr); a line break in it would end the comment and let the
+// rest be read as YAML, a whole extra target included. Every control
+// character and every character YAML or a terminal treats as a line
+// break becomes a space.
+func commentText(c string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r == '\ufeff' {
+			return ' '
+		}
+		return r
+	}, c)
+}
+
 // renderTarget writes one target as a block list item.
 func renderTarget(t Target, comments []string, indent string) string {
 	var b strings.Builder
 	in := indent + "  "
 	for _, c := range comments {
-		b.WriteString(indent + "# " + c + "\n")
+		b.WriteString(indent + "# " + commentText(c) + "\n")
 	}
 	field := func(k, v string) {
 		if v != "" {

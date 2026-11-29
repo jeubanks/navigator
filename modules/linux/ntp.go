@@ -345,7 +345,12 @@ func parseTimesyncStatus(out string, st *timesync.Status) {
 	if addr == "" || addr == "n/a" || addr == "null" {
 		return
 	}
-	st.Stratum, _ = strconv.Atoi(kv["Stratum"])
+	// Stratum is the server's; the host is one below it, as chrony, ntpq
+	// rv and RouterOS report.
+	srvStratum, _ := strconv.Atoi(kv["Stratum"])
+	if srvStratum > 0 {
+		st.Stratum = min(srvStratum+1, 16) // 16: unsynchronized
+	}
 	switch strings.ToLower(kv["Leap"]) {
 	case "normal":
 		st.Leap = "normal"
@@ -356,11 +361,13 @@ func parseTimesyncStatus(out string, st *timesync.Status) {
 	case "delete-second", "delete second":
 		st.Leap = "delete"
 	}
-	src := timesync.Source{Address: addr, Name: name, Stratum: st.Stratum, Mode: "server"}
+	src := timesync.Source{Address: addr, Name: name, Stratum: srvStratum, Mode: "server"}
 	packets, _ := strconv.Atoi(kv["Packet count"])
+	// Offset is RFC 5905 theta, the server minus the local clock: negate
+	// it so positive means the local clock is ahead.
 	if off, ok := timesync.ParseDurationMS(kv["Offset"], "ms"); ok {
-		st.OffsetMS = timesync.Float(off)
-		src.OffsetMS = timesync.Float(off)
+		st.OffsetMS = timesync.Float(-off)
+		src.OffsetMS = timesync.Float(-off)
 	}
 	src.Reachable = packets > 0 && src.OffsetMS != nil
 	src.State = timesync.StateUnreachable
@@ -395,7 +402,8 @@ func readNTPd(r *runner, st *timesync.Status) {
 
 // parseNtpqVars reads "ntpq -c rv": comma-separated name=value pairs over
 // several lines, values possibly quoted. leap 11 or stratum 16 means
-// unsynchronized; offset is in milliseconds.
+// unsynchronized; offset is in milliseconds, server minus local (RFC 5905
+// theta), so it is negated.
 func parseNtpqVars(out string, st *timesync.Status) {
 	kv := ntpqPairs(out)
 	st.Stratum, _ = strconv.Atoi(kv["stratum"])
@@ -414,7 +422,7 @@ func parseNtpqVars(out string, st *timesync.Status) {
 	if synced {
 		st.Reference = kv["refid"]
 		if off, err := strconv.ParseFloat(kv["offset"], 64); err == nil {
-			st.OffsetMS = timesync.Float(off)
+			st.OffsetMS = timesync.Float(-off)
 		}
 	}
 	if f, err := strconv.ParseFloat(kv["frequency"], 64); err == nil {
@@ -449,15 +457,24 @@ func ntpqPairs(out string) map[string]string {
 
 // parseNtpqPeers reads "ntpq -pn": a tally code, then remote, refid, st,
 // t, when, poll, reach (octal), delay, offset and jitter in milliseconds.
-// Pool placeholders (type p, refid .POOL.) are not sources.
+// The offset is server minus local (RFC 5905 theta), so it is negated.
+// A remote longer than its column (an IPv6 address) is printed alone and
+// its data on the next line. Pool placeholders (type p, refid .POOL.) are
+// not sources.
 func parseNtpqPeers(out string) []timesync.Source {
 	var srcs []timesync.Source
-	for _, l := range lines(out) {
+	ls := lines(out)
+	for i := 0; i < len(ls); i++ {
+		l := ls[i]
 		if strings.HasPrefix(strings.TrimSpace(l), "remote") || strings.HasPrefix(l, "===") {
 			continue
 		}
 		tally := l[0]
 		f := strings.Fields(l[1:])
+		if len(f) == 1 && i+1 < len(ls) {
+			i++
+			f = append(f, strings.Fields(ls[i])...)
+		}
 		if len(f) < 10 {
 			continue
 		}
@@ -484,7 +501,7 @@ func parseNtpqPeers(out string) []timesync.Source {
 			}
 		}
 		if off, err := strconv.ParseFloat(f[8], 64); err == nil && s.Reachable {
-			s.OffsetMS = timesync.Float(off)
+			s.OffsetMS = timesync.Float(-off)
 		}
 		srcs = append(srcs, s)
 	}

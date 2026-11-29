@@ -3,7 +3,9 @@ package netfs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jeubanks/navigator/pkg/module"
@@ -34,14 +36,40 @@ func CmdPoolSample(secs int) string {
 	return fmt.Sprintf("cat /proc/fs/nfsd/pool_stats; sleep %d; echo '%s'; cat /proc/fs/nfsd/pool_stats", secs, poolMarker)
 }
 
+// Bounds for commands that resolve local paths nav chose by text: an
+// export, share or credentials path that is a symlink into a network
+// mount passes the text check, and a hung hard mount behind it would
+// hold the whole gather.
+const (
+	pathTimeoutS = 10
+	adsTimeoutS  = 30
+)
+
+// timeoutVar sets $t to coreutils timeout, ending a command after secs
+// and killing it 2 s later, when the host has timeout; else $t is empty
+// and commands run unbounded, as before.
+func timeoutVar(secs int) string {
+	return fmt.Sprintf(`t=; command -v timeout >/dev/null 2>&1 && t="timeout -k 2 %d"; `, secs)
+}
+
+// bounded runs one command under timeoutVar. sh -c keeps it a single
+// command, which sudo needs.
+func bounded(secs int, cmd string) string {
+	return "sh -c " + shellQuote(timeoutVar(secs)+"exec $t "+cmd)
+}
+
+// timedOut reports timeout's exit codes: 124 timed out, 137 killed.
+func timedOut(code int) bool { return code == 124 || code == 137 }
+
 // CmdExportPaths reports, for each local export path, whether it is a
-// directory and its SELinux label.
+// directory and its SELinux label; "timeout" when the path did not
+// answer in time.
 func CmdExportPaths(paths []string) string {
 	q := make([]string, len(paths))
 	for i, p := range paths {
 		q[i] = shellQuote(p)
 	}
-	return `for p in ` + strings.Join(q, " ") + `; do if [ -d "$p" ]; then echo "dir $(ls -Zd "$p" 2>/dev/null | awk '{print $1}') $p"; else echo "missing - $p"; fi; done`
+	return timeoutVar(pathTimeoutS) + `for p in ` + strings.Join(q, " ") + `; do $t test -d "$p"; r=$?; if [ $r -eq 0 ]; then echo "dir $($t ls -Zd "$p" 2>/dev/null | awk '{print $1}') $p"; elif [ $r -ge 124 ]; then echo "timeout - $p"; else echo "missing - $p"; fi; done`
 }
 
 // CmdExportDf is df for the local export paths.
@@ -50,7 +78,7 @@ func CmdExportDf(paths []string) string {
 	for i, p := range paths {
 		q[i] = shellQuote(p)
 	}
-	return "df -P -B1 -l " + strings.Join(q, " ")
+	return timeoutVar(pathTimeoutS) + "$t df -P -B1 -l " + strings.Join(q, " ")
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -68,6 +96,7 @@ type server struct {
 	firewall   string              // firewalld, ufw or ""
 	zones      map[string]fwZone   // firewalld
 	ufwAllows  bool                // ufw allows 2049
+	ufwStatus  string              // ufw status output, for other ports
 	selinux    string              // Enforcing, Permissive, Disabled
 	booleans   map[string]bool     // nfs_export_all_rw/ro
 	paths      map[string]pathInfo // export path -> state
@@ -156,7 +185,8 @@ func gatherServer(ctx context.Context, x exec, sampleSecs int, network []string)
 	case s.units["ufw.service"].active == "active":
 		s.firewall = "ufw"
 		if res, err := x.run(ctx, CmdUFW, x.sudo); err == nil && res.ExitCode == 0 {
-			s.ufwAllows = ufwAllowsNFS(res.Stdout)
+			s.ufwStatus = res.Stdout
+			s.ufwAllows = ufwAllows(res.Stdout, 2049, "NFS")
 		} else {
 			s.notRead["firewall"] = rootNote(x)
 		}
@@ -192,39 +222,7 @@ func gatherServer(ctx context.Context, x exec, sampleSecs int, network []string)
 		s.selinux, s.booleans = parseSELinux(out)
 	}
 	if paths := s.localPaths(); len(paths) > 0 {
-		if out, err := x.out(ctx, CmdExportPaths(paths)); err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-				f := strings.SplitN(line, " ", 3)
-				if len(f) == 3 {
-					s.paths[f[2]] = pathInfo{exists: f[0] == "dir", label: f[1]}
-				}
-			}
-		}
-		var have []string
-		for _, p := range paths {
-			if s.paths[p].exists {
-				have = append(have, p)
-			}
-		}
-		if len(have) > 0 {
-			// df prints one line per argument, in order.
-			if out, err := x.out(ctx, CmdExportDf(have)); err == nil {
-				lines := strings.Split(strings.TrimSpace(out), "\n")
-				if len(lines) == len(have)+1 {
-					for i, p := range have {
-						f := strings.Fields(lines[i+1])
-						if len(f) >= 6 {
-							used, avail := atoi64(f[2]), atoi64(f[3])
-							u := dfUse{mount: f[len(f)-1]}
-							if used+avail > 0 {
-								u.usedPct = 100 * float64(used) / float64(used+avail)
-							}
-							s.space[p] = u
-						}
-					}
-				}
-			}
-		}
+		readLocalPaths(ctx, x, paths, s.paths, s.space, s.notRead)
 	}
 	return s
 }
@@ -326,11 +324,38 @@ func (z fwZone) allows(service, port string) bool {
 	return false
 }
 
-func ufwAllowsNFS(s string) bool {
+// ufwAllows reports whether "ufw status" output has an ALLOW rule that
+// covers TCP port, either by port (2049, 445/tcp, 139,445/tcp, 440:450/tcp),
+// by one of the application profiles named (Samba), or for any port
+// ("Anywhere ALLOW <source>"). An inactive ufw allows everything.
+func ufwAllows(s string, port int, apps ...string) bool {
 	for _, line := range strings.Split(s, "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 2 && (strings.HasPrefix(f[0], "2049") || f[0] == "NFS") && strings.Contains(line, "ALLOW") {
+		if strings.TrimSpace(line) == "Status: inactive" {
 			return true
+		}
+		// "Samba (v6)  ALLOW  Anywhere (v6)": drop the IPv6 markers.
+		f := slices.DeleteFunc(strings.Fields(line), func(w string) bool { return w == "(v6)" })
+		if len(f) < 2 || f[1] != "ALLOW" {
+			continue
+		}
+		to := f[0]
+		if to == "Anywhere" || slices.ContainsFunc(apps, func(a string) bool { return strings.EqualFold(a, to) }) {
+			return true
+		}
+		spec, proto, _ := strings.Cut(to, "/")
+		if proto != "" && proto != "tcp" {
+			continue
+		}
+		for _, p := range strings.Split(spec, ",") {
+			lo, hi, isRange := strings.Cut(p, ":")
+			if !isRange {
+				hi = lo
+			}
+			a, err1 := strconv.Atoi(lo)
+			b, err2 := strconv.Atoi(hi)
+			if err1 == nil && err2 == nil && a <= port && port <= b {
+				return true
+			}
 		}
 	}
 	return false
@@ -668,7 +693,9 @@ func (h *host) checkKerberos() module.CheckResult {
 	}
 	if len(mounts) > 0 {
 		gssd, proxy := h.units["rpc-gssd.service"], h.units["gssproxy.service"]
-		if gssd.active != "active" && proxy.active != "active" {
+		if h.units == nil {
+			v.add(module.StatusSkip, "systemd units not read, so whether rpc-gssd or gssproxy runs for %s is unknown", strings.Join(mounts, ", "))
+		} else if gssd.active != "active" && proxy.active != "active" {
 			v.add(module.StatusFail, "Kerberos mounts %s but neither rpc-gssd nor gssproxy is running", strings.Join(mounts, ", "))
 		}
 	}

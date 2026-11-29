@@ -121,10 +121,20 @@ func (h *huhAsker) ask(p prompt) (string, error) {
 	if err := h.run(f); err != nil {
 		return "", err
 	}
-	if v = strings.TrimSpace(v); v == "" && p.kind == pInput && h.accessible {
+	v = answerText(p.kind, v)
+	if v == "" && p.kind == pInput && h.accessible {
 		v = p.value
 	}
 	return v, nil
+}
+
+// answerText tidies a typed answer. A secret keeps its spaces (they can
+// be part of a password or community); only the line ending goes.
+func answerText(k promptKind, v string) string {
+	if k == pPassword {
+		return strings.TrimRight(v, "\r\n")
+	}
+	return strings.TrimSpace(v)
 }
 
 func (h *huhAsker) askMulti(p prompt) ([]string, error) {

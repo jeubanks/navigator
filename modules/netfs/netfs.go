@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeubanks/navigator/pkg/collector"
 	"github.com/jeubanks/navigator/pkg/collector/protocol"
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
@@ -154,6 +155,8 @@ type host struct {
 	statfs      map[string]protocol.Statfs
 	reads       protocol.ReadProbeResult
 	readRefused []string
+	ignore      []string        // netfs_ignore_mounts
+	ignoredDevs map[string]bool // devices of the host mounts it left out
 	hostAddrs   []string
 	fqdn        string
 	clock       int64
@@ -212,7 +215,8 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	}
 	vars := env.Target.Vars
 	x := exec{tr: tr, sudo: boolVar(vars, "sudo", false) || env.Target.BecomeCredentials != ""}
-	h := &host{units: map[string]unit{}, unavailable: map[string]string{}, reach: map[string]reachResult{}, x: x, uid: -1}
+	// units stays nil until CmdUnits is read: checks that rest on it skip.
+	h := &host{unavailable: map[string]string{}, reach: map[string]reachResult{}, x: x, uid: -1}
 	h.readHostID(ctx, x)
 
 	mi, err := x.out(ctx, CmdMountinfo)
@@ -222,10 +226,14 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	h.fsWarn = floatVar(vars, "fs_warn_pct", 85)
 	h.fsFail = floatVar(vars, "fs_fail_pct", 95)
 	ignore := stringsVar(vars, "netfs_ignore_mounts")
+	h.ignore, h.ignoredDevs = ignore, map[string]bool{}
 	var network []string
 	for _, m := range netfs.ParseMountinfo(mi) {
 		network = append(network, m.MountPoint)
 		if matchAny(ignore, m.MountPoint) {
+			if m.Dev != "" {
+				h.ignoredDevs[m.Dev] = true
+			}
 			continue
 		}
 		if netfs.IsNFS(m.Type) {
@@ -265,6 +273,11 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	if len(h.mounts) == 0 && len(h.fstab) == 0 {
 		h.readKlog(ctx, x)
 		h.runCollector(ctx, env, x, checks)
+		if len(h.mounts) > 0 {
+			// Only containers or services mount NFS here: their mounts are
+			// checked too, and locking and Kerberos need the client units.
+			h.readUnits(ctx, x)
+		}
 		if checks && len(h.smb.mounts)+len(h.mounts) > 0 && boolVar(vars, "netfs_probe_reachability", true) {
 			h.probe(ctx, x, intVar(vars, "nfs_probe_timeout_s", defaultProbeTimeoS))
 		}
@@ -298,10 +311,7 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 		}
 	}
 
-	if out, err := x.out(ctx, CmdUnits); err == nil {
-		h.units = parseUnits(out)
-	}
-
+	h.readUnits(ctx, x)
 	h.readKlog(ctx, x)
 	h.runCollector(ctx, env, x, checks)
 
@@ -309,6 +319,14 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 		h.probe(ctx, x, intVar(vars, "nfs_probe_timeout_s", defaultProbeTimeoS))
 	}
 	return h, nil
+}
+
+func (h *host) readUnits(ctx context.Context, x exec) {
+	if out, err := x.out(ctx, CmdUnits); err == nil {
+		h.units = parseUnits(out)
+	} else {
+		h.unavailable["services"] = err.Error()
+	}
 }
 
 func (h *host) readKlog(ctx context.Context, x exec) {
@@ -325,10 +343,29 @@ func (h *host) readKlog(ctx context.Context, x exec) {
 		h.unavailable["kernel log"] = err.Error()
 	case strings.TrimSpace(res.Stdout) == "" && denied(res):
 		h.unavailable["kernel log"] = "journal not readable by this user; set vars.sudo or become_credentials"
-	default:
-		// journalctl -g exits 1 when nothing matched.
+	case res.ExitCode == 0, res.ExitCode == 1 && strings.TrimSpace(res.Stderr) == "":
+		// journalctl -g exits 1 when nothing matched, saying nothing.
 		h.events = netfs.ParseKlog(res.Stdout)
+	default:
+		// Missing journalctl (127), one without -g (systemd before 237,
+		// RHEL 7: "invalid option"), or built without pattern support.
+		why := firstLine(strings.TrimSpace(res.Stderr))
+		if why == "" {
+			why = "no message"
+		}
+		h.unavailable["kernel log"] = fmt.Sprintf("journalctl -k -g exit %d: %s", res.ExitCode, why)
 	}
+}
+
+// klogUnread turns a pass that rests on the kernel log into a skip when
+// the log could not be read: no messages read is not no messages logged.
+func (h *host) klogUnread(r module.CheckResult) module.CheckResult {
+	why, ok := h.unavailable["kernel log"]
+	if ok && r.Status == module.StatusPass {
+		r.Status = module.StatusSkip
+		r.Message = "kernel log not read (" + why + ")"
+	}
+	return r
 }
 
 func markFstab(mounts []netfs.Mount, fstab []netfs.FstabEntry) {
@@ -553,6 +590,14 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		}
 		out = append(out, skip("netfs.read-probe", "netfs_read_probe needs the collector: "+orUnknown(why)))
 	}
+	if h.collector.Ran {
+		r := module.CheckResult{ID: "netfs.collector-sandbox", Status: module.StatusPass}
+		var warn bool
+		if warn, r.Message = collector.SandboxVerdict(h.collector.Sandbox); warn {
+			r.Status = module.StatusWarn
+		}
+		out = append(out, r)
+	}
 	var latency module.CheckResult
 	for _, r := range out {
 		if r.ID == "nfs.latency" {
@@ -664,7 +709,7 @@ func (h *host) checkNotResponding() module.CheckResult {
 		}
 	}
 	sort.Strings(v.notes)
-	return v.result("nfs.not-responding", "every NFS server has answered since boot")
+	return h.klogUnread(v.result("nfs.not-responding", "every NFS server has answered since boot"))
 }
 
 func onMounts(mps []string) string {
@@ -764,7 +809,7 @@ func (h *host) checkStale() module.CheckResult {
 	if n > 0 {
 		v.add(module.StatusWarn, "%d stale file handle message(s) since boot, last %s ago: %s", n, ago(last.Time), last.Text)
 	}
-	return v.result("nfs.stale", "no stale file handles logged since boot")
+	return h.klogUnread(v.result("nfs.stale", "no stale file handles logged since boot"))
 }
 
 func (h *host) checkOptions() module.CheckResult {
@@ -839,6 +884,9 @@ func (h *host) checkLocking() module.CheckResult {
 		_, nolock := m.Opt("nolock")
 		if nolock || m.Options["local_lock"] == "all" || m.Options["local_lock"] == "posix" {
 			continue
+		}
+		if h.units == nil {
+			return skip("nfs.locking", "systemd units not read, so rpc-statd's state is unknown")
 		}
 		if statd.active != "active" {
 			v.add(module.StatusFail, "%s is NFSv3 with network locking but rpc-statd is %s: locks fail or hang", m.Label(), orUnknown(statd.active))

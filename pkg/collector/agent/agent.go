@@ -23,8 +23,9 @@ type FS string
 func (f FS) path(p string) string { return string(f) + p }
 
 // Run performs the request's tasks until ctx ends and returns the response.
-// Tasks of unknown kinds fail one by one; they do not fail the run.
-func Run(ctx context.Context, fs FS, req protocol.Request, build protocol.Build) protocol.Response {
+// Tasks of unknown kinds fail one by one; they do not fail the run. pre is
+// what Prepare opened before the sandbox; nil opens everything now.
+func Run(ctx context.Context, fs FS, req protocol.Request, build protocol.Build, pre *Prepared) protocol.Response {
 	resp := protocol.Response{
 		Proto:        protocol.Version,
 		Collector:    build,
@@ -42,11 +43,15 @@ func Run(ctx context.Context, fs FS, req protocol.Request, build protocol.Build)
 		var err error
 		switch t.Kind {
 		case protocol.KindNetns:
-			data = readNetns(ctx, fs, t.PIDs, workers)
+			data = readNetns(ctx, fs, t.PIDs, workers, pre)
 		case protocol.KindCgroup:
 			data = readCgroups(fs, t.PIDs)
 		case protocol.KindMounts:
-			data = readMounts(ctx, fs, t.SampleS)
+			var scan *mntScan
+			if pre != nil {
+				scan = pre.mnt
+			}
+			data = readMounts(ctx, fs, t.SampleS, scan)
 		case protocol.KindStatfs:
 			data = readStatfs(t.Paths, t.TimeoutMS)
 		case protocol.KindReadProbe:
@@ -70,7 +75,7 @@ func Run(ctx context.Context, fs FS, req protocol.Request, build protocol.Build)
 	return resp
 }
 
-func readNetns(ctx context.Context, fs FS, pids []int, workers int) protocol.NetnsResult {
+func readNetns(ctx context.Context, fs FS, pids []int, workers int, pre *Prepared) protocol.NetnsResult {
 	out := protocol.NetnsResult{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -88,7 +93,7 @@ func readNetns(ctx context.Context, fs FS, pids []int, workers int) protocol.Net
 				return
 			}
 			defer func() { <-sem }()
-			ns := netnsOf(fs, pid)
+			ns := netnsOf(fs, pid, pre.handle(pid))
 			mu.Lock()
 			out[strconv.Itoa(pid)] = ns
 			mu.Unlock()
@@ -100,13 +105,13 @@ func readNetns(ctx context.Context, fs FS, pids []int, workers int) protocol.Net
 
 // netnsOf reads one namespace. Entering it needs a dedicated OS thread,
 // which is thrown away afterwards so no other goroutine runs in it.
-func netnsOf(fs FS, pid int) protocol.Netns {
+func netnsOf(fs FS, pid int, h *nsHandle) protocol.Netns {
 	ch := make(chan protocol.Netns, 1)
 	go func() {
 		runtime.LockOSThread()
 		// No UnlockOSThread: the thread may have changed namespace, so it
 		// exits with this goroutine.
-		ch <- enterAndRead(fs, pid)
+		ch <- enterAndRead(fs, pid, h)
 	}()
 	return <-ch
 }

@@ -12,7 +12,8 @@ import (
 // parseNTP builds the time sync status from /system/ntp/client and
 // /system/clock. RouterOS v7 reports status (stopped, started, reached,
 // timeset, synchronized), synced-server, synced-stratum and system-offset;
-// v6's SNTP client reports last-update-from and last-adjustment.
+// v6's SNTP client reports last-update-from, last-update-before and
+// last-adjustment.
 func parseNTP(s *snapshot) *timesync.Status {
 	st := &timesync.Status{Daemon: timesync.DaemonRouterOS, Running: []string{timesync.DaemonRouterOS}}
 	st.Clock, st.Timezone = parseClock(s)
@@ -68,23 +69,45 @@ func parseNTP(s *snapshot) *timesync.Status {
 		}
 		return st
 	}
-	// v6 SNTP: an update from a server is the only sign of sync.
+	// v6 SNTP: a recent update from a server is the only sign of sync.
+	// last-update-from stays set after the server stops answering, so
+	// last-update-before (the update's age) must be within v6StaleAfter.
+	// last-adjustment is the step the last update applied, not the
+	// current offset, so it is not reported as OffsetMS.
 	from := c["last-update-from"]
 	if from == "" {
 		from = c["active-server"]
 	}
-	st.Synchronized = timesync.Bool(from != "" && from != "0.0.0.0")
-	if *st.Synchronized {
-		st.Reference = from
-		if off, ok := offsetMS(c["last-adjustment"]); ok {
-			st.OffsetMS = timesync.Float(off)
-		}
-		st.Sources = []timesync.Source{{Address: from, State: timesync.StateSelected, Reachable: true, Mode: "server"}}
+	if from == "" || from == "0.0.0.0" {
+		st.Synchronized = timesync.Bool(false)
+		return st
 	}
+	fresh := true
+	if age := c["last-update-before"]; age != "" {
+		fresh = time.Duration(parseUptime(age))*time.Second <= v6StaleAfter(c["poll-interval"])
+	}
+	st.Synchronized = timesync.Bool(fresh)
+	src := timesync.Source{Address: from, State: timesync.StateSelected, Reachable: true, Mode: "server"}
+	if fresh {
+		st.Reference = from
+	} else {
+		src.State, src.Reachable = timesync.StateUnreachable, false
+	}
+	st.Sources = []timesync.Source{src}
 	return st
 }
 
-// offsetMS reads system-offset or last-adjustment: "-0.271" (ms),
+// v6StaleAfter is how old the last SNTP update may be before the server
+// counts as no longer answering: four poll intervals when RouterOS shows
+// poll-interval, otherwise an hour.
+func v6StaleAfter(poll string) time.Duration {
+	if p := parseUptime(poll); p > 0 {
+		return 4 * time.Duration(p) * time.Second
+	}
+	return time.Hour
+}
+
+// offsetMS reads system-offset: "-0.271" (ms),
 // "-271us", "1ms234us". :serialize may write a duration as a time since
 // the epoch ("1970-01-01 00:00:00.000271"), which loses the sign, so
 // only the magnitude is kept then.

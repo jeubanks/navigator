@@ -167,3 +167,79 @@ func checksWithRTT(d joinData, rtt map[string]float64) []module.CheckResult {
 	ms[0].(map[string]any)["rtt_ms"] = r
 	return out
 }
+
+// exportMatch runs netfs.export-match for one mount of client c against
+// server exports.
+func exportMatch(exports string, c joinData, m joinMount) module.CheckResult {
+	srv := side{target: inventory.Target{Name: "nas", Address: "10.0.10.30"}, data: &joinData{Exports: netfs.ParseEtab(exports)}}
+	cl := side{target: inventory.Target{Name: "c1"}, data: &c}
+	v := newVerdict()
+	matchExport(v, m.MountPoint, cl, srv, m)
+	return v.result(CheckExportMatch, "ok")
+}
+
+// NFSv4 paths are relative to the fsid=0 export, and a v4 client may
+// mount the pseudo file system above the exports.
+func TestExportMatchPseudoRoot(t *testing.T) {
+	c := joinData{Addresses: []string{"10.0.10.20"}}
+	root := "/srv/nfs\t*(rw,fsid=0)\n/srv/nfs/data\t10.0.10.0/24(rw)\n"
+	for _, remote := range []string{"/", "/data", "/data/sub", "/srv/nfs/data"} {
+		m := joinMount{Type: "nfs4", Remote: remote, MountPoint: "/mnt", Version: "4.2"}
+		if r := exportMatch(root, c, m); r.Status != module.StatusPass {
+			t.Errorf("v4 %s with fsid=0: %s %s", remote, r.Status, r.Message)
+		}
+	}
+	m := joinMount{Type: "nfs4", Remote: "/other", MountPoint: "/mnt", Version: "4.2"}
+	if r := exportMatch(root, c, m); r.Status != module.StatusPass {
+		// /srv/nfs/other is inside the fsid=0 export itself.
+		t.Errorf("v4 /other under the root export: %s %s", r.Status, r.Message)
+	}
+	narrow := "/srv/nfs\t10.9.0.0/24(rw,fsid=0)\n/srv/nfs/data\t10.0.10.0/24(rw)\n"
+	if r := exportMatch(narrow, c, m); r.Status != module.StatusFail {
+		t.Errorf("v4 /other where the root does not list the client: %s %s", r.Status, r.Message)
+	}
+	// NFSv3 has no pseudo file system: its paths are the server's.
+	m = joinMount{Type: "nfs", Remote: "/data", MountPoint: "/mnt", Version: "3"}
+	if r := exportMatch(root, c, m); r.Status != module.StatusFail {
+		t.Errorf("v3 /data: %s %s", r.Status, r.Message)
+	}
+	// Without fsid=0, v4 may still mount "/" to reach the exports below.
+	plain := "/srv/nfs/data\t10.0.10.0/24(rw)\n"
+	m = joinMount{Type: "nfs4", Remote: "/", MountPoint: "/mnt", Version: "4.1"}
+	if r := exportMatch(plain, c, m); r.Status != module.StatusPass {
+		t.Errorf("v4 / over the pseudo fs: %s %s", r.Status, r.Message)
+	}
+	if r := exportMatch(plain, joinData{Addresses: []string{"192.168.1.9"}}, m); r.Status != module.StatusFail || !strings.Contains(r.Message, "no export under /") {
+		t.Errorf("v4 / from an address no export lists: %s %s", r.Status, r.Message)
+	}
+}
+
+// clientaddr= names the address the mount uses: another address of the
+// host (docker0) must not make an export match.
+func TestExportMatchClientAddr(t *testing.T) {
+	exports := "/data\t172.17.0.0/16(rw)\n"
+	c := joinData{Addresses: []string{"10.0.10.20", "172.17.0.1"}}
+	m := joinMount{Type: "nfs4", Remote: "/data", MountPoint: "/mnt", Version: "4.2", ClientAddr: "10.0.10.20"}
+	if r := exportMatch(exports, c, m); r.Status != module.StatusFail {
+		t.Errorf("clientaddr 10.0.10.20 is not in 172.17.0.0/16: %s %s", r.Status, r.Message)
+	}
+	m.ClientAddr = ""
+	if r := exportMatch(exports, c, m); r.Status != module.StatusPass {
+		t.Errorf("without clientaddr any address may be the one: %s %s", r.Status, r.Message)
+	}
+	m.ClientAddr = "0.0.0.0"
+	if r := exportMatch(exports, c, m); r.Status != module.StatusPass {
+		t.Errorf("clientaddr 0.0.0.0 names no address: %s %s", r.Status, r.Message)
+	}
+}
+
+// //server/share/sub mounts a directory inside [share].
+func TestShareMatchSubdirectory(t *testing.T) {
+	srv := side{target: inventory.Target{Name: "nas"}, data: &joinData{Shares: map[string]joinShare{"share": {Path: "/srv/share", ReadOnly: true}}}}
+	v := newVerdict()
+	matchShare(v, "/mnt/sub", srv, joinMount{Type: "cifs", Remote: "Share/sub/dir", MountPoint: "/mnt/sub"})
+	r := v.result(CheckShareMatch, "ok")
+	if r.Status != module.StatusWarn || !strings.Contains(r.Message, "[Share] is read only") {
+		t.Errorf("share-match = %s %s", r.Status, r.Message)
+	}
+}

@@ -204,6 +204,7 @@ uname -sm; getconf LONG_BIT 2>/dev/null; cat /proc/sys/kernel/osrelease
 | `x86_64` | linux/amd64 | GOAMD64=v1, so it runs on any x86-64 CPU |
 | `aarch64`, `arm64` | linux/arm64 | Also used on Raspberry Pi OS 32-bit userland on a 64-bit kernel: a static binary needs only the kernel |
 | `armv7l`, `armv6l`, `armv8l`, `i686`, `riscv64`, `ppc64le`, `s390x` | none | Not built (out of scope): plain SSH only, with the reason |
+| `aarch64_be`, `armv8b` | none | Big-endian ARM: the arm64 build is little-endian only, so plain SSH with that reason |
 | anything else, or not Linux | none | Fall back to plain SSH and say why |
 
 The kernel must be 3.2 or newer for current Go. Older kernels (RHEL 6)
@@ -310,6 +311,8 @@ embedded, cache, download (only if allowed), else fall back to plain SSH.
   "proto": "nav.collector/v1",
   "nav_version": "0.9.0",
   "deadline": "2026-11-28T21:05:00Z",
+  "timeout_ms": 57000,
+  "sandbox": "warn",
   "limits": {"max_rss_mb": 256, "max_output_mb": 32, "procs": 1, "workers": 4},
   "redact_env": true,
   "tasks": [
@@ -381,8 +384,8 @@ set -eu
 umask 077
 for d in "$NAV_DIR" "${XDG_RUNTIME_DIR:-}" /dev/shm "${TMPDIR:-/tmp}" /var/tmp "$HOME/.cache"; do
   [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
-  # remove our own leftovers older than an hour, then try this directory
-  find "$d" -maxdepth 1 -name 'nav-collector.*' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+  # remove our own leftover directories older than an hour, then try this one
+  find "$d" -mindepth 1 -maxdepth 1 -type d -name 'nav-collector.??????' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   w=$(mktemp -d "$d/nav-collector.XXXXXX") || continue
   printf '#!/bin/sh\nexit 0\n' > "$w/t" && chmod 700 "$w/t"
   if "$w/t" 2>/dev/null; then rm -f "$w/t"; break; fi
@@ -420,6 +423,9 @@ Notes:
   its first act (Linux keeps a running file's inode), so nothing is
   visible on disk even if the SSH session is killed a millisecond later.
   The `trap` and the hourly sweep cover the small window before exec.
+  The sweep removes only directories named exactly as mktemp makes them
+  (`nav-collector.` and six characters), never a file such as
+  `nav-collector.yaml`.
 - **fapolicyd / application allow-listing.** RHEL-family hosts with
   fapolicyd refuse to run untrusted files. The test exec fails, nav reports
   "exec denied by policy" and falls back. Customers who want the collector
@@ -461,7 +467,7 @@ Production hosts first. Defaults, all overridable by `collector:` settings:
 
 | Limit | Default | How |
 |-------|---------|-----|
-| Wall time | 60s, and always less than the target's timeout | deadline in the request; the collector exits at it; `timeout -s KILL` wrapper when present; nav's context end kills the SSH session |
+| Wall time | 60s (at most 10m), and always less than the target's timeout | `timeout_ms` in the request, counted on the target's own clock so clock skew does not matter (`deadline`, nav's clock, is only for older collectors); the collector exits at it; `timeout -s KILL` wrapper when present; nav's context end kills the SSH session |
 | CPU | 1 OS thread for Go code, nice 19, idle IO class | `GOMAXPROCS`, `nice`, `ionice -c3` |
 | Memory | soft 64 MiB, hard 256 MiB | `GOMEMLIMIT`; a watchdog reads `/proc/self/statm` and exits with partial output past the hard limit |
 | Output | 32 MiB | the collector stops adding results and sets `truncated` |
@@ -723,15 +729,26 @@ DaemonSet; that would be an install.
    library, which keeps its review surface small.
 5. **Tampering on the target.** As the login user, files live in a `0700`
    directory owned by that user; any process able to swap them already runs
-   as that user. As root, root copies the file into a root-owned directory
-   and checks the hash before exec.
+   as that user. As root, root takes only the binary from the user's
+   directory: it copies it into a root-owned directory and checks its size
+   and hash before exec. The request is written by the root script itself,
+   never read from the user's directory. nav accepts the `dir=` the user's
+   script prints only when it is an absolute path of plain names ending in
+   mktemp's `nav-collector.XXXXXX`, and the root script checks that shape
+   again (and that it is a real directory, not a symlink) before it removes
+   anything.
 6. **EDR and audit.** Executing a fresh binary from `/run/user` or `/tmp`
    is what many intrusions look like, and EDR products may alert or kill
    it. That is a strong reason for opt-in. The binary has a stable name
    and published hashes so security teams can allow-list it, and the docs
    say so.
 7. **Untrusted output.** nav treats collector output as untrusted input:
-   size-capped, strictly decoded, and never evaluated. A compromised host
+   size-capped, strictly decoded, and never evaluated. The cap is on nav's
+   side too: nav keeps at most twice the collector's `max_output_mb` plus
+   1 MiB of the run's stdout (`transport.WithOutputLimit`) and stops the
+   command past it, so a hostile target cannot fill the engineer's memory.
+   Every other command over SSH or local is capped at 64 MiB of stdout
+   and 64 MiB of stderr (`transport.DefaultOutputLimit`). A compromised host
    can lie to nav, as it can to any read-only tool; checks report what the
    host said.
 8. **Downloads.** Only from the GitHub release of nav's own version, over
@@ -777,7 +794,11 @@ a Mac.
   (`/_ping`, `/version`, `/info`, `/containers/json`,
   `/containers/{id}/json`, `/networks`, `/images/json`). Otherwise the CLI:
   `version`, `info`, then `inspect` of every container, network and image
-  in one command each. Rootful Podman, and Docker when the user is not in
+  in one command each. A container, network or image removed between
+  the list and the inspect does not fail the read: when inspect exits
+  non-zero but its stdout is valid JSON and every stderr line says "no
+  such ..." (or Podman's "image not known" / "network not found"), nav
+  keeps the rest. Any other error still fails. Rootful Podman, and Docker when the user is not in
   the `docker` group, go through sudo when `vars.sudo` or
   `become_credentials` allow it. Both paths fill the same model.
 - **Never start anything.** If `docker.service` is not active, nav does
@@ -865,11 +886,13 @@ Changes from the design above, from what navdev showed:
   the one sketched above, wrapped in `sh -c` whatever the login shell. The
   SHA-256 is compared with `sha256sum < file | cut`, which works with GNU,
   BusyBox and macOS alike.
-- **Root path** as designed: upload as the user and print `dir=`, then one
-  `RunPrivileged` script copies into a root-owned directory (first of
-  `/run`, `/root`, `/var/tmp`, `/tmp` that allows exec), refuses to run
-  without `sha256sum`, checks the hash as root, runs, and removes both
-  directories. If sudo never ran, nav removes the upload as the user.
+- **Root path** as designed: upload only the binary as the user and print
+  `dir=` (nav refuses anything not shaped like mktemp's
+  `/.../nav-collector.XXXXXX`), then one `RunPrivileged` script re-checks
+  that shape, copies the binary into a root-owned directory (first of
+  `/run`, `/root`, `/var/tmp`, `/tmp` that allows exec), writes the
+  request from its own heredoc, refuses to run without `sha256sum`, checks
+  the size and hash as root, runs, and removes both directories. If sudo never ran, nav removes the upload as the user.
 - **Container module**: with `collector_push: true` it sends the PIDs of
   every running container (rootful and rootless) once per run and attaches
   `netns` and `cgroup` to each container's facts, plus `collector` facts
@@ -905,7 +928,7 @@ until a second module needs the collector.
 ## What C3 built
 
 - **Supported platforms: amd64 and arm64, both embedded.** Hosts on any
-  other CPU (32-bit ARM, 386, riscv64, ppc64le, s390x) are out of scope:
+  other CPU (32-bit ARM, big-endian ARM, 386, riscv64, ppc64le, s390x) are out of scope:
   nav reads them over plain SSH, and the collector reports that no build
   exists for that CPU. arm64 also covers 64-bit kernels with a 32-bit
   userland, since the collector is static.
@@ -964,13 +987,64 @@ plan/apply phase's audit trail.
   writing, truncating, renaming or removing any file, and on Landlock ABI
   4 and later (Linux 6.7+) no TCP bind or connect. Reads (`/proc`, `/sys`,
   netlink, `setns`, `statfs`, the read probe's `O_DIRECT` reads) still
-  work. The response says what was enforced (`landlock ABI 6: no file
-  writes, no TCP` on navdev) and nav keeps it in the collector facts; on a
-  kernel without Landlock the collector runs as before and says so. A
-  test re-executes itself under Landlock on navdev and checks that a write,
-  a remove and a TCP listen are refused while a read works. A seccomp
-  filter was not added: Landlock already covers what the collector must
-  never do.
+  work. On ABI 6 it also scopes abstract unix sockets to itself (the
+  signal scope is left off: before Linux 6.15 it blocks the signals
+  `AllThreadsSyscall` sends between the collector's own threads). The response says what was enforced (`landlock ABI 6: no file
+  writes, no TCP, no abstract sockets` on navdev), with each
+  gap spelled out on older kernels, and nav keeps it in the collector
+  facts. The `container.collector-sandbox` and `netfs.collector-sandbox`
+  checks warn when a run had no Landlock at all. `collector_sandbox`
+  sets the policy: `warn` (default: run with whatever the kernel gives),
+  `files` (refuse, exit 95, without the file rules) or `full` (also
+  without TCP rules, so Linux 6.7+). A test re-executes itself under
+  Landlock on navdev and checks that a write, a remove and a TCP listen
+  are refused while a read works.
+  Landlock also stops a sandboxed process, root included, from
+  inspecting processes outside its sandbox: `/proc/<pid>/ns/*` and
+  `/proc/<pid>/root` give "permission denied" once it is on (mountinfo,
+  mountstats, cgroup and comm stay readable). So before Lockdown the
+  collector opens the network namespace and root directory of every PID
+  a `netns` task names and records every process's mount namespace
+  for `mounts`, and the tasks use those handles afterwards. Until
+  this was fixed (2026-11-29) a root collector read no container
+  namespaces; a test on navdev now checks that prepared handles work
+  under Landlock and a late open is refused.
+  What Landlock does not cover, even at full strength (connecting to
+  pathname unix sockets such as `/var/run/docker.sock`, D-Bus or systemd,
+  UDP, raw and netlink sockets, signals, `ptrace`, `mount`, `execve`), a
+  second layer does (`agent.Restrict`, right after Lockdown, on every
+  thread):
+  - **Capabilities.** A root collector keeps only `CAP_SYS_ADMIN` (to
+    join network namespaces) and `CAP_DAC_OVERRIDE`/`CAP_DAC_READ_SEARCH`
+    (to read other users' `/proc/<pid>/mountstats` and such). Without
+    `CAP_NET_ADMIN`, netlink messages and ioctls cannot change routes,
+    links or addresses, so netlink dumps stay read-only.
+  - **A seccomp filter** (classic BPF, `SECCOMP_FILTER_FLAG_TSYNC`).
+    `socket` only for `AF_NETLINK` and no `socketpair`, so no unix, UDP,
+    TCP or raw sockets at all; `kill` and `tgkill` only to itself; `setns`
+    only into network namespaces; `clone` without namespace flags and
+    `clone3` answered with ENOSYS; and no `ptrace`, `process_vm_*`,
+    `pidfd_*`, `execve`, `mount` and the new mount API, `chroot`,
+    `pivot_root`, `unshare`, `open_by_handle_at`, `bpf`,
+    `perf_event_open`, modules, `kexec`, `reboot`, clock and hostname
+    changes, keyrings, `userfaultfd`, `io_uring`, setuid/setgid/capset,
+    or (amd64) `iopl`, `ioperm` and x32 syscalls. A syscall from another
+    architecture kills the process. It is a deny-list on purpose: an
+    allow-list would have to track every syscall each Go release's
+    runtime makes, and one missed would kill the collector on some host.
+  The response's sandbox text lists all three layers and any gap;
+  `*.collector-sandbox` warns when Landlock or the seccomp filter is
+  missing, and `collector_sandbox: full` refuses to run without both
+  (and Landlock's TCP rules). A test on navdev runs the whole sandbox
+  in a child, as the login user and as root, and checks every refusal
+  above and that netlink, new threads, its own signals and a prepared
+  network namespace still work.
+- **Container files are read inside the container's root.** The one file
+  read through `/proc/<pid>/root` (`etc/resolv.conf`) is opened with
+  `openat2(RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS)`, non-blocking, and
+  read only when it is a regular file, so a container's absolute symlink
+  cannot point the root collector at host files and a FIFO cannot hang
+  it. Kernels before 5.6 walk the path refusing every symlink.
 - **containerd and CRI-O** (Kubernetes nodes) through `crictl` with an
   explicit `--runtime-endpoint` on `/run/containerd/containerd.sock` or
   `/run/crio/crio.sock`, as root: `version`, `ps -a`, `pods` and `images`,

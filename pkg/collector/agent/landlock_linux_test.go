@@ -43,11 +43,12 @@ func TestLockdown(t *testing.T) {
 func lockdownChild() {
 	dir := os.Getenv("NAV_LANDLOCK_CHILD")
 	_ = os.WriteFile(filepath.Join(dir, "old"), []byte("x"), 0o600)
-	what, err := Lockdown()
+	sb, err := Lockdown()
 	if err != nil {
 		say(err.Error() + "\n")
 		os.Exit(0)
 	}
+	what := sb.String()
 	say(what + "\n")
 	if err := os.WriteFile(filepath.Join(dir, "new"), []byte("x"), 0o600); errors.Is(err, syscall.EACCES) {
 		say("write denied\n")

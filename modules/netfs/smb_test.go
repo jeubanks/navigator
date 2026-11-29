@@ -1,6 +1,8 @@
 package netfs
 
 import (
+	"context"
+	osexec "os/exec"
 	"strings"
 	"testing"
 
@@ -113,5 +115,60 @@ func TestSambaProblems(t *testing.T) {
 	fw := s.checkFirewall(&server{firewall: "firewalld", zones: parseZones("public (active)\n  interfaces: ens18\n  services: ssh nfs\n")})
 	if fw.Status != module.StatusFail {
 		t.Errorf("firewall: %s", fw.Message)
+	}
+	s.trust, s.join = "ok", "timeout"
+	if d := s.checkDomain(h); d.Status != module.StatusWarn || !strings.Contains(d.Message, "net ads testjoin did not answer within 30s") {
+		t.Errorf("domain with a testjoin that timed out: %s", d.Message)
+	}
+}
+
+// Share settings in [global] apply to every share that does not set its
+// own: testparm prints them only under [global].
+func TestSambaGlobalDefaults(t *testing.T) {
+	conf := pkg.ParseTestparm("[global]\n\tread only = No\n\tguest ok = Yes\n[open]\n\tpath = /srv/open\n[closed]\n\tpath = /srv/closed\n\twriteable = No\n\tpublic = No\n")
+	s := &samba{present: true, conf: conf, paths: map[string]pathInfo{}}
+	r := s.checkShares()
+	if r.Status != module.StatusFail || !strings.Contains(r.Message, "[open] is writable by guests") || strings.Contains(r.Message, "[closed]") {
+		t.Errorf("shares: %s", r.Message)
+	}
+	h := &host{server: &server{samba: s}}
+	out := []module.CheckResult{{ID: "samba.running"}}
+	h.attachJoin(out, module.CheckResult{})
+	d, ok := joinOf(out)
+	if !ok || d.Shares["open"].ReadOnly || !d.Shares["closed"].ReadOnly {
+		t.Errorf("join shares = %+v", d)
+	}
+}
+
+// The path commands run under timeout when the host has it; a path that
+// did not answer is noted, not called missing.
+func TestBoundedPathCommands(t *testing.T) {
+	if want := bounded(adsTimeoutS, "net ads testjoin"); CmdADSTestjoin != want {
+		t.Errorf("CmdADSTestjoin = %s, want %s", CmdADSTestjoin, want)
+	}
+	dir := t.TempDir()
+	missing := dir + "/it's gone"
+	if sh, err := osexec.LookPath("sh"); err == nil {
+		for _, cmd := range []string{CmdExportPaths([]string{dir, missing}), CmdExportDf([]string{dir}), CmdFileModes([]string{dir})} {
+			if out, err := osexec.Command(sh, "-n", "-c", cmd).CombinedOutput(); err != nil {
+				t.Errorf("syntax of %q: %v %s", cmd, err, out)
+			}
+		}
+		out, err := osexec.Command(sh, "-c", CmdExportPaths([]string{dir, missing})).Output()
+		if err != nil || !strings.Contains(string(out), "dir ") || !strings.Contains(string(out), "missing - "+missing) {
+			t.Errorf("export paths = %q (%v)", out, err)
+		}
+	}
+	rec := &recording{Commands: map[string]recorded{
+		CmdExportPaths([]string{"/srv/a", "/srv/link"}): {Stdout: "dir x:samba_share_t:s0 /srv/a\ntimeout - /srv/link\n"},
+		CmdExportDf([]string{"/srv/a"}):                 {Exit: 124},
+	}}
+	info, space, notRead := map[string]pathInfo{}, map[string]dfUse{}, map[string]string{}
+	readLocalPaths(context.Background(), exec{tr: &replay{rec: rec}}, []string{"/srv/a", "/srv/link"}, info, space, notRead)
+	if _, judged := info["/srv/link"]; judged || !info["/srv/a"].exists {
+		t.Errorf("info = %+v", info)
+	}
+	if !strings.Contains(notRead["path /srv/link"], "no answer within 10s") || !strings.Contains(notRead["space"], "df did not finish") || len(space) != 0 {
+		t.Errorf("not read = %v, space = %v", notRead, space)
 	}
 }

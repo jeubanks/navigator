@@ -8,7 +8,10 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Commit=$(COMMIT) \
 	-X $(PKG)/internal/version.Date=$(DATE)
 
-.PHONY: all ci build collectors test race cover lint fmt tidy run clean help
+# The golangci-lint to run: on PATH, else where go install puts it.
+GOLANGCI_LINT ?= $(or $(shell command -v golangci-lint 2>/dev/null),$(shell go env GOPATH)/bin/golangci-lint)
+
+.PHONY: all ci versions build collectors test race cover lint fmt tidy run clean help
 
 all: lint test build ## Lint, test and build
 
@@ -29,12 +32,15 @@ cover: ## Run tests with coverage report
 	go tool cover -func=coverage.out | tail -1
 
 lint: ## Run golangci-lint
-	golangci-lint run ./...
+	$(GOLANGCI_LINT) run ./...
 
-ci: ## Local gate before anything lands on develop: race tests, Windows test build, then lint as Linux, macOS and Windows
+versions: ## Check that Go and golangci-lint here are the versions CI uses
+	@sh scripts/versions.sh "$(GOLANGCI_LINT)"
+
+ci: versions ## Local gate before anything lands on develop: CI's tool versions, race tests, Windows test build, then lint as Linux, macOS and Windows
 	go test -race ./...
 	GOOS=windows go vet ./...
-	for os in linux darwin windows; do echo "lint GOOS=$$os"; GOOS=$$os golangci-lint run ./... || exit 1; done
+	for os in linux darwin windows; do echo "lint GOOS=$$os"; GOOS=$$os $(GOLANGCI_LINT) run ./... || exit 1; done
 
 fmt: ## Format code
 	gofmt -s -w .

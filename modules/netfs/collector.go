@@ -122,7 +122,9 @@ func (h *host) statPaths(want []string) []string {
 
 // addNamespaces merges what the collector found: a mount another namespace
 // shares with the host (a bind or a volume) is noted on the host's mount;
-// one only that namespace has is added, with its counters.
+// one only that namespace has is added, with its counters. Mounts
+// netfs_ignore_mounts leaves out stay out: by mount point, and by device
+// when they are the host's ignored mounts seen through a namespace.
 func (h *host) addNamespaces(mr protocol.MountsResult) {
 	byDev := map[string]*netfs.Mount{}
 	for i := range h.mounts {
@@ -140,6 +142,9 @@ func (h *host) addNamespaces(mr protocol.MountsResult) {
 		}
 		added := false
 		for _, m := range netfs.ParseMountinfo(ns.Mountinfo) {
+			if matchAny(h.ignore, m.MountPoint) || m.Dev != "" && h.ignoredDevs[m.Dev] {
+				continue
+			}
 			if host, ok := byDev[m.Dev]; ok && m.Dev != "" {
 				// Services with private mounts copy the host's whole tree;
 				// only containers are worth naming.

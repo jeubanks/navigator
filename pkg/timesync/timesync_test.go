@@ -98,6 +98,17 @@ func TestCheck(t *testing.T) {
 			msg:  map[string]string{"linux.ntp": "chrony synchronized to 10.0.0.1, stratum 3, offset +200µs", "linux.ntp-sources": "2 of 2 sources reachable, following 10.0.0.1"},
 		},
 		{
+			name: "daemon running, state unreadable",
+			st: &Status{Daemon: DaemonChrony, Running: []string{DaemonChrony}, Unavailable: map[string]string{
+				"tracking": "506 Cannot talk to daemon", "sources": "506 Cannot talk to daemon",
+			}},
+			want: map[string]module.Status{"linux.ntp": module.StatusWarn, "linux.ntp-sources": module.StatusSkip},
+			msg: map[string]string{
+				"linux.ntp":         "cannot tell whether chrony is synchronized: sources: 506 Cannot talk to daemon; tracking: 506 Cannot talk to daemon",
+				"linux.ntp-sources": "cannot read the NTP sources: sources: 506 Cannot talk to daemon",
+			},
+		},
+		{
 			name: "offset over warn, one source down",
 			st:   synced("10.0.0.1", -250, src("10.0.0.1", true), src("10.0.0.2", false)),
 			want: map[string]module.Status{"linux.ntp": module.StatusWarn, "linux.ntp-sources": module.StatusWarn},
@@ -296,4 +307,34 @@ func TestFleetSources(t *testing.T) {
 			t.Errorf("%s %s: %s %s", r.Target, r.ID, r.Status, r.Message)
 		}
 	}
+}
+
+func TestFleetSourcesDiamond(t *testing.T) {
+	// The router follows the pool; sw1 and sw2 follow the router; host
+	// follows both switches. Both branches reach the router, and each
+	// resolves to the pool.
+	router := synced("pool.ntp.org", 0, src("203.0.113.5", true))
+	router.Configured = []string{"pool.ntp.org"}
+	sw1 := synced("10.0.0.1", 0, src("10.0.0.1", true))
+	sw1.Configured = []string{"10.0.0.1"}
+	sw2 := synced("10.0.0.1", 0, src("10.0.0.1", true))
+	sw2.Configured = []string{"10.0.0.1"}
+	host := synced("10.0.0.2", 0, src("10.0.0.2", true), src("10.0.0.3", true))
+	host.Configured = []string{"10.0.0.2", "10.0.0.3"}
+	members := []Member{
+		{Target: "router", Names: []string{"10.0.0.1"}, Status: router},
+		{Target: "sw1", Names: []string{"10.0.0.2"}, Status: sw1},
+		{Target: "sw2", Names: []string{"10.0.0.3"}, Status: sw2},
+		{Target: "host", Names: []string{"10.0.0.20"}, Status: host},
+	}
+	for _, r := range Fleet(members, "lab") {
+		if r.ID != CheckSourceMismatch {
+			continue
+		}
+		if want := "4 targets follow the same time sources: pool.ntp.org"; r.Status != module.StatusPass || r.Message != want {
+			t.Errorf("mismatch: %s %q, want pass %q", r.Status, r.Message, want)
+		}
+		return
+	}
+	t.Fatal("no source-mismatch result")
 }

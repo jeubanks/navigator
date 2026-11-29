@@ -494,4 +494,8 @@ func TestSSHRunRetriesMissingExitStatus(t *testing.T) {
 	if _, err := tr.Run(ctx, "always"); !errors.As(err, &missing) {
 		t.Fatalf("always missing: err = %v", err)
 	}
+	calls.Store(0)
+	if _, err := tr.Run(WithoutRetry(ctx), "sudo -n collector"); !errors.As(err, &missing) || calls.Load() != 1 {
+		t.Fatalf("WithoutRetry: err = %v, %d calls, want the first failure and 1 call", err, calls.Load())
+	}
 }

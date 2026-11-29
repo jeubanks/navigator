@@ -24,6 +24,23 @@ type Transport interface {
 	Close() error
 }
 
+type noRetryKey struct{}
+
+// WithoutRetry marks ctx so that commands run with it are never run a
+// second time. SSH re-runs a command once when sshd closes its session
+// without an exit status, which is safe for reads only: anything that
+// changes the target, or must not run twice at once (the root collector
+// script), runs with this.
+func WithoutRetry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noRetryKey{}, true)
+}
+
+// Retryable reports whether a command run with ctx may be repeated.
+func Retryable(ctx context.Context) bool {
+	no, _ := ctx.Value(noRetryKey{}).(bool)
+	return !no
+}
+
 // Dialer opens a transport for a target.
 type Dialer func(ctx context.Context, t inventory.Target) (Transport, error)
 

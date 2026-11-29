@@ -111,3 +111,53 @@ discovery:
 		t.Error("bad ignore accepted")
 	}
 }
+
+// A comment can carry text a device sent (an MNDP board name). A line
+// break in it must not end the comment and smuggle in another target.
+func TestAppendTargetsCommentInjection(t *testing.T) {
+	add := []Target{{Name: "sw", Kind: KindSwitch, Platform: "mikrotik", Address: "10.0.10.9"}}
+	evil := "Added by nav init: hAP\n  - name: rogue\n    address: 10.0.10.66\r    kind: host x\u0085y"
+	out, err := AppendTargets([]byte("targets:\n"), add, [][]string{{evil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.Targets) != 1 || inv.Targets[0].Name != "sw" {
+		t.Fatalf("comment text became YAML: %d targets\n%s", len(inv.Targets), out)
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.Contains(l, "rogue") && !strings.HasPrefix(l, "  # Added by nav init") {
+			t.Fatalf("comment not kept on one line:\n%s", out)
+		}
+	}
+}
+
+// A CRLF file keeps CRLF on every line, the new ones included: no bare
+// "\n" and no mixed endings.
+func TestAppendTargetsCRLF(t *testing.T) {
+	for _, src := range []string{
+		"defaults:\r\n  transport: ssh\r\ntargets:\r\n  - name: a\r\n    kind: host\r\n    address: 10.0.0.1\r\ndiscovery:\r\n  ignore: [10.0.0.9]\r\n",
+		"defaults:\r\n  transport: ssh\r\n",
+		"targets:\r\n  - name: a\r\n    kind: host\r\n    address: 10.0.0.1",
+	} {
+		out, err := AppendTargets([]byte(src), []Target{{Name: "b", Kind: KindHost, Address: "10.0.0.2"}}, [][]string{{"new"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(out), "\n") != strings.Count(string(out), "\r\n") {
+			t.Errorf("mixed line endings:\n%q", out)
+		}
+		inv, err := Parse(out)
+		if err != nil || inv.Targets[len(inv.Targets)-1].Name != "b" {
+			t.Errorf("%v %q", err, out)
+		}
+	}
+	// An LF file stays LF.
+	out, err := AppendTargets([]byte("targets:\n  - name: a\n    kind: host\n"), []Target{{Name: "b", Kind: KindHost}}, nil)
+	if err != nil || strings.Contains(string(out), "\r") {
+		t.Errorf("%v %q", err, out)
+	}
+}

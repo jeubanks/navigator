@@ -195,18 +195,23 @@ See [Time sync](../guides/time-sync.md) for how nav measures clocks.
 
 ### linux.ntp, mikrotik.ntp, snmp.ntp
 **Fails** when no NTP client runs, it is turned off, or it is not
-synchronized (stratum 16, or chrony following its own local clock).
-**Warns** or **fails** on the client's offset (`ntp_offset_warn_ms` 100,
-`ntp_offset_fail_ms` 1000), warns on a stratum above `ntp_max_stratum`
+synchronized (stratum 16, chrony following its own local clock, or a
+RouterOS v6 client whose last update is older than four poll intervals, or
+an hour). **Warns** or **fails** on the client's offset (`ntp_offset_warn_ms` 100,
+`ntp_offset_fail_ms` 1000; the offset is the device minus its server,
+positive when the device is ahead, whatever the daemon), warns on a stratum above `ntp_max_stratum`
 (off by default), and when two NTP daemons run at once. On RouterOS:
 `/system ntp client set enabled=yes servers=<ip>`. On Linux: enable
-`chronyd` and point it at the site's servers.
+`chronyd` and point it at the site's servers. **Warns** when a client runs
+but nav could not read whether it is synchronized (`chronyc` refused,
+`timedatectl` unreachable), naming what failed.
 
 ### linux.ntp-sources, mikrotik.ntp-sources, snmp.ntp-sources
 **Fails** when no time source is configured or none is reachable.
 **Warns** when some are unreachable, a source is a falseticker (its time
 disagrees with the others), or fewer than `ntp_min_sources` (1) are
 reachable. Check UDP 123 to the server and that the server is up.
+Skips when the sources could not be read.
 
 ### linux.ntp-servers, mikrotik.ntp-servers, snmp.ntp-servers
 Only with `ntp_servers` set. **Fails** when the device uses none of the
@@ -402,6 +407,13 @@ share of it. `docker system df` and `docker image prune` help.
 log files over `container_log_max_mb` (1024). Set `log-opts` `max-size`
 and `max-file` in `daemon.json`.
 
+### container.collector-sandbox
+Shown when the collector ran. **Warns** when it ran without Landlock
+(not on the host, or an old collector that did not say) or without its
+seccomp filter; **passes** otherwise, naming what was enforced and any
+gap (TCP is restricted only from Linux 6.7). Set `collector_sandbox:
+files` or `full` to make the collector refuse to run instead.
+
 ## NFS and SMB
 
 See [NFS and SMB file shares](../guides/file-shares.md). nav never touches
@@ -416,7 +428,9 @@ Lists the NFS mounts. **Warns** when part of the data could not be read.
 **Fails** when the kernel logged `server not responding` without a later
 `OK`, or a mount had major timeouts during the sample. **Warns** when a
 server stopped responding and came back. Check the server, and the
-network path to it.
+network path to it. Skips instead of passing when the kernel log could
+not be read (no journal access, or a `journalctl` without `-g`, as on
+RHEL 7).
 
 #### nfs.retrans
 **Warns** when over `nfs_retrans_warn_pct` (1%) of calls were
@@ -433,7 +447,8 @@ try `nconnect=`.
 
 #### nfs.stale
 **Warns** on `Stale file handle` errors: the export moved or the file
-system changed under the clients. Remount.
+system changed under the clients. Remount. Skips when the kernel log
+could not be read.
 
 #### nfs.mount-options
 **Fails** on `proto=udp` (silent data corruption on fast links) and NFSv2.
@@ -449,7 +464,8 @@ server (add `nofail`, `_netdev` or `x-systemd.automount`).
 #### nfs.locking
 **Fails** when NFSv3 mounts use network locking but `rpc-statd` is not
 running: locks fail or hang. Start `rpc-statd`, or mount with `nolock`
-if nothing needs locks.
+if nothing needs locks. Mounts found only inside containers count too.
+**Skips** when nav could not read the systemd units.
 
 #### nfs.idmap
 **Warns** when NFSv4 with Kerberos is in use and the `Domain` in
@@ -459,7 +475,8 @@ up as `nobody`.
 #### nfs.kerberos
 **Fails** when `sec=krb5` is used but `/etc/krb5.keytab` is missing or
 `rpc-gssd`/`gssproxy` is not running. **Warns** when the clock is not
-synchronized (Kerberos fails beyond 5 minutes of skew).
+synchronized (Kerberos fails beyond 5 minutes of skew). The helpers are
+not judged when nav could not read the systemd units.
 
 #### nfs.server-reachable
 **Fails** when a TCP connect to the server fails, or the server accepts
@@ -469,14 +486,18 @@ the connection but its NFS service does not answer.
 
 #### nfs.server-running
 **Fails** when `/etc/exports` exports paths but `nfs-server` is not
-active. **Warns** when NFSv3 is served without `rpcbind`.
+active. **Warns** when NFSv3 is served without `rpcbind`. Notes what nav
+could not read, including an export path that did not answer within 10
+seconds (a symlink into a hung network mount, say).
 
 #### nfs.exports
 **Fails** on `no_root_squash` to many clients, read-write to everyone,
 and paths that do not exist. **Warns** on read-write or `no_root_squash`
 to networks wider than `nfs_export_max_prefix` (/24), `insecure`,
 `async` (acknowledged writes lost on a crash), exporting `/`, and
-re-exported network file systems.
+re-exported network file systems. Paths written with octal escapes
+(`\040` for a space) in `/etc/exports` are decoded, as in etab. A path
+that did not answer in time is not called missing.
 
 #### nfs.exports-drift
 **Warns** when `/etc/exports` and what the kernel serves differ. Run
@@ -516,8 +537,10 @@ negotiation. Set `vers=3.1.1` (or `3.0`).
 #### smb.security
 **Fails** on weak `sec=` modes, a password in plain text in `/etc/fstab`,
 and a credentials file other users can read (`chmod 600`). **Warns** when
-the credentials file is not owned by root, and on unencrypted mounts when
-`smb_require_seal` is set.
+the credentials file is not owned by root, when nav could not check a
+credentials file at all (it stats `/root` files through sudo), and on
+unencrypted mounts when `smb_require_seal` is set. `cred=` and `pass=`
+count as `credentials=` and `password=`.
 
 #### smb.reconnects
 **Fails** when a connection, session or share needs reconnecting now.
@@ -534,7 +557,8 @@ As `nfs.fstab`, for SMB mounts.
 
 #### samba.running
 **Fails** when shares are configured but `smbd` is not running, or a
-domain member's `winbind` is down.
+domain member's `winbind` is down. Notes what nav could not read,
+including a share path that did not answer within 10 seconds.
 
 #### samba.config
 **Fails** on `testparm` errors and settings that allow SMB1. **Warns** on
@@ -544,7 +568,10 @@ domain member's `winbind` is down.
 **Fails** on a share path that does not exist, or a share guests can
 write to. **Warns** on guest shares with `map to guest = bad user`,
 `force user = root`, and share paths SELinux will not let smbd read
-(`chcon -t samba_share_t` or `semanage fcontext`).
+(`chcon -t samba_share_t` or `semanage fcontext`). Share settings made
+in `[global]` (`read only = no`, `guest ok = yes`) count for every share
+that does not set its own; `testparm -s` prints them only under
+`[global]`.
 
 #### samba.encryption
 **Warns** when a share in `samba_require_encrypt_shares` is not
@@ -552,10 +579,13 @@ encrypted, or a client is connected over SMB1.
 
 #### samba.domain
 **Fails** when the trust with the domain controller (`wbinfo -t`) or
-`net ads testjoin` fails. **Warns** when the clock is not synchronized.
+`net ads testjoin` fails. **Warns** when the clock is not synchronized,
+or `net ads testjoin` did not answer within 30 seconds.
 
 #### samba.firewall
 **Fails** when firewalld or ufw is active and SMB (445) is not allowed.
+For ufw, a rule allows it by port (`445`, `445/tcp`, `139,445/tcp`, a
+range), by the `Samba` profile, or for any port from a source.
 
 #### samba.share-space
 As `nfs.export-space`, for share paths.
@@ -568,11 +598,17 @@ the same run.
 #### netfs.export-match
 **Fails** when the server no longer exports the path, the export does not
 list this client, or the mount's `sec=` is not allowed. **Warns** when a
-read-write mount is exported read-only to it.
+read-write mount is exported read-only to it. When the mount has
+`clientaddr=`, only that address is matched against the export's
+clients. For NFSv4, paths are relative to an export with `fsid=0` (or
+`fsid=root`) when there is one, and a mount of a directory above the
+exports (`server:/`) is the server's pseudo file system: it passes when
+an export under it lists this client.
 
 #### netfs.share-match
 **Fails** when the Samba server has no such share. **Warns** when a
-read-write mount is a read-only share.
+read-write mount is a read-only share. A mount of a directory inside a
+share (`//server/share/sub`) is matched on the share.
 
 #### netfs.version-match
 **Warns** when a mount uses an older NFS version than both ends support.
@@ -604,3 +640,7 @@ Opt-in probes through the collector: a timed `statfs` on the mounts in
 mount is hung) or `statfs` fails. **Warn** on a slow `statfs`, a failed
 read (nav never creates the file; make one with `dd`), or a read slower
 than `netfs_read_min_mibps`.
+
+#### netfs.collector-sandbox
+The same as `container.collector-sandbox`, for the collector runs the
+NFS checks make.

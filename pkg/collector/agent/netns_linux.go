@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"encoding/binary"
 	"fmt"
 	"net/netip"
@@ -15,23 +14,59 @@ import (
 	"github.com/jeubanks/navigator/pkg/collector/protocol"
 )
 
+// nsHandle is a process's network namespace and root directory, opened
+// before the sandbox (see Prepared).
+type nsHandle struct {
+	net, root int // file descriptors, -1 when not open
+	inode     uint64
+	err       string // why net is not open
+}
+
+// openNS opens pid's network namespace and root directory.
+func openNS(fs FS, pid int) *nsHandle {
+	h := &nsHandle{net: -1, root: -1}
+	base := fs.path("/proc/" + strconv.Itoa(pid))
+	fd, err := syscall.Open(base+"/ns/net", syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		h.err = "open namespace: " + err.Error()
+	} else {
+		h.net = fd
+		var st syscall.Stat_t
+		if syscall.Fstat(fd, &st) == nil {
+			h.inode = st.Ino
+		}
+	}
+	if r, err := openRoot(base + "/root"); err == nil {
+		h.root = r
+	}
+	return h
+}
+
+func (h *nsHandle) close() {
+	for _, fd := range []int{h.net, h.root} {
+		if fd >= 0 {
+			_ = syscall.Close(fd)
+		}
+	}
+	h.net, h.root = -1, -1
+}
+
 // enterAndRead runs on a locked OS thread: it joins pid's network
-// namespace (pid 0: stay in our own) and dumps it over netlink.
-func enterAndRead(fs FS, pid int) protocol.Netns {
+// namespace (pid 0: stay in our own) and dumps it over netlink. h holds
+// the handles Prepare opened; nil opens them now.
+func enterAndRead(fs FS, pid int, h *nsHandle) protocol.Netns {
 	var ns protocol.Netns
 	if pid != 0 {
-		p := fs.path("/proc/" + strconv.Itoa(pid) + "/ns/net")
-		var st syscall.Stat_t
-		if err := syscall.Stat(p, &st); err == nil {
-			ns.Inode = st.Ino
+		if h == nil {
+			h = openNS(fs, pid)
+			defer h.close()
 		}
-		fd, err := syscall.Open(p, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
-		if err != nil {
-			ns.Error = "open namespace: " + err.Error()
+		ns.Inode = h.inode
+		if h.net < 0 {
+			ns.Error = h.err
 			return ns
 		}
-		_, _, errno := syscall.RawSyscall(sysSetns, uintptr(fd), syscall.CLONE_NEWNET, 0)
-		_ = syscall.Close(fd)
+		_, _, errno := syscall.RawSyscall(sysSetns, uintptr(h.net), syscall.CLONE_NEWNET, 0)
 		if errno != 0 {
 			ns.Error = "setns: " + errno.Error()
 			if errno == syscall.EPERM {
@@ -63,11 +98,11 @@ func enterAndRead(fs FS, pid int) protocol.Netns {
 	if routes, err := dumpRoutes(names); err == nil {
 		ns.Routes = routes
 	}
-	root := "/"
-	if pid != 0 {
-		root = "/proc/" + strconv.Itoa(pid) + "/root/"
+	if pid == 0 {
+		ns.DNS = readResolv(fs.path("/"), "etc/resolv.conf")
+	} else if h.root >= 0 {
+		ns.DNS = readResolvAt(h.root, "etc/resolv.conf")
 	}
-	ns.DNS = readResolv(fs.path(root + "etc/resolv.conf"))
 	return ns
 }
 
@@ -226,14 +261,4 @@ func dumpRoutes(names map[int]string) ([]protocol.Route, error) {
 		out = append(out, r)
 	}
 	return out, nil
-}
-
-// readResolv parses resolv.conf; nil when unreadable.
-func readResolv(path string) *protocol.DNS {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	return parseResolv(bufio.NewScanner(f))
 }

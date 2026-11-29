@@ -3,6 +3,7 @@ package netfs
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -223,6 +224,46 @@ func ParseTestparm(s string) SmbConf {
 
 // Global returns a [global] parameter.
 func (c SmbConf) Global(k string) string { return c["global"][k] }
+
+// shareSynonyms are smb.conf parameters that set the same thing, so a
+// share's value for one overrides [global]'s for any of them.
+var shareSynonyms = [][]string{
+	{"read only", "writable", "writeable", "write ok"},
+	{"guest ok", "public"},
+	{"path", "directory"},
+	{"server smb encrypt", "smb encrypt"},
+	{"guest only", "only guest"},
+	{"create mask", "create mode"},
+	{"directory mask", "directory mode"},
+}
+
+// Share returns a share's parameters with what [global] sets as their
+// defaults: testparm -s prints a share parameter set in [global] only
+// there, and every share inherits it unless it sets its own. Nil when
+// there is no such section.
+func (c SmbConf) Share(name string) map[string]string {
+	own, ok := c[strings.ToLower(name)]
+	if !ok {
+		return nil
+	}
+	out := map[string]string{}
+	for k, v := range c["global"] {
+		out[k] = v
+	}
+	for k := range own {
+		for _, group := range shareSynonyms {
+			if slices.Contains(group, k) {
+				for _, g := range group {
+					delete(out, g)
+				}
+			}
+		}
+	}
+	for k, v := range own {
+		out[k] = v
+	}
+	return out
+}
 
 // Shares are the file shares: every section but global, printers, print$
 // and printable ones.

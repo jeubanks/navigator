@@ -22,12 +22,27 @@ windows on amd64 and arm64.
 make test         # unit tests
 make race         # with the race detector
 make lint         # golangci-lint v2
+make versions     # Go and golangci-lint here are the ones CI uses
 make ci           # the gate before anything lands on develop
 ```
 
-`make ci` runs the tests with the race detector, vets a Windows build,
-then runs golangci-lint as Linux, macOS and Windows, because engineers
-run nav on all three.
+`make ci` first runs `make versions`, then runs the tests with the race
+detector, vets a Windows build, and runs golangci-lint as Linux, macOS
+and Windows, because engineers run nav on all three.
+
+The local gate and GitHub CI use the same tools, each named once:
+the Go toolchain is the `toolchain` line in `go.mod` (CI's setup-go and
+the go command both follow it), and golangci-lint is the `version:` in
+`.github/workflows/ci.yml`. `make versions` fails when this machine
+differs, and says which line to change. After a Go upgrade (Homebrew),
+set the new `toolchain` in `go.mod` and rebuild golangci-lint with the
+new Go:
+
+```sh
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v<version from ci.yml>
+```
+
+`make` finds golangci-lint on `PATH` or in `$(go env GOPATH)/bin`.
 
 Modules are tested against recorded device output: `pkg/transport/fixture`
 replays commands from a module's `testdata/`, so tests need no lab.

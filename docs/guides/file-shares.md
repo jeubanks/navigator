@@ -108,7 +108,7 @@ vars:
   nfs_rtt_warn_ms: 20
   netfs_probe_reachability: true     # TCP connect to each server
   nfs_probe_timeout_s: 2
-  netfs_ignore_mounts: ["/mnt/scratch*"]
+  netfs_ignore_mounts: ["/mnt/scratch*"]   # also inside containers and services
   nfs_rtt_trend_factor: 2            # latency-trend: warn when round trips double...
   nfs_rtt_trend_floor_ms: 5          # ...and grow by more than this
   nfs_export_max_prefix: 24          # rw or no_root_squash exports wider than /24 warn or fail
