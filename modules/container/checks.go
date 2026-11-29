@@ -68,6 +68,7 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		h.checkExposure(stringsVar(vars, "container_expose_allow")),
 		h.checkPrivileges(),
 		h.checkImageAge(intVar(vars, "container_image_max_age_days", defaultImageMaxAgeDays)),
+		h.checkCVEs(stringsVar(vars, "container_cve_reports"), strVar(vars, "container_cve_fail", "critical"), strVar(vars, "container_cve_warn", "high")),
 		h.checkLimits(boolVar(vars, "container_require_memory_limit", false), floatVar(vars, "container_cpu_overcommit", defaultCPUOvercommit)),
 		h.checkSubnets(ctx, x),
 		h.checkMTU(ctx, x),
@@ -813,4 +814,87 @@ func ago(t time.Time) string {
 		return d.String()
 	}
 	return strconv.Itoa(int(d.Hours())) + "h"
+}
+
+// --- vulnerabilities, from scanner reports on this machine ---
+
+var severityRank = map[string]int{"negligible": 0, "unknown": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+func (h *host) checkCVEs(reports []string, failAt, warnAt string) module.CheckResult {
+	if len(reports) == 0 {
+		return skip("container.image-cves", "container_cve_reports not set: scan the images from nav container images --refs and point it at the JSON reports")
+	}
+	idx, errs := container.LoadCVEReports(reports)
+	v := newVerdict()
+	for _, err := range errs {
+		v.add(module.StatusWarn, "report not read: %v", err)
+	}
+	failRank, warnRank := severityRank[strings.ToLower(failAt)], severityRank[strings.ToLower(warnAt)]
+	if strings.EqualFold(failAt, "none") {
+		failRank = 99
+	}
+	if strings.EqualFold(warnAt, "none") {
+		warnRank = 99
+	}
+	type use struct {
+		image string
+		names []string
+		sum   *container.CVESummary
+	}
+	uses := map[string]*use{}
+	var order []string
+	for _, s := range h.snaps {
+		digests := map[string][]string{}
+		for _, im := range s.Images {
+			digests[im.ID] = im.Digests
+		}
+		for i := range s.Containers {
+			c := &s.Containers[i]
+			if !c.Running() {
+				continue
+			}
+			key := s.Runtime.ID + " " + c.ImageID
+			u := uses[key]
+			if u == nil {
+				u = &use{image: c.Image, sum: idx.Lookup(c.ImageID, digests[c.ImageID])}
+				uses[key] = u
+				order = append(order, key)
+			}
+			u.names = append(u.names, s.Runtime.ID+"/"+c.Name)
+		}
+	}
+	scanned := 0
+	for _, k := range order {
+		u := uses[k]
+		if u.sum == nil {
+			v.add(module.StatusWarn, "no scanner report for %s (used by %s)", u.image, strings.Join(u.names, ", "))
+			continue
+		}
+		scanned++
+		worst, total := 0, 0
+		var parts []string
+		for _, sev := range []string{"critical", "high", "medium"} {
+			if n := u.sum.Counts[sev]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s (%d fixable)", n, sev, u.sum.Fixable[sev]))
+				total += n
+				if severityRank[sev] > worst {
+					worst = severityRank[sev]
+				}
+			}
+		}
+		if total == 0 {
+			continue
+		}
+		msg := fmt.Sprintf("%s (used by %s): %s per %s", u.image, strings.Join(u.names, ", "), strings.Join(parts, ", "), u.sum.Scanner)
+		if len(u.sum.Examples) > 0 {
+			msg += ", e.g. " + strings.Join(u.sum.Examples, " ")
+		}
+		switch {
+		case worst >= failRank:
+			v.add(module.StatusFail, "%s", msg)
+		case worst >= warnRank:
+			v.add(module.StatusWarn, "%s", msg)
+		}
+	}
+	return v.result("container.image-cves", fmt.Sprintf("%d running images scanned, none at %s or worse", scanned, warnAt))
 }

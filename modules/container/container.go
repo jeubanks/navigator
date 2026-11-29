@@ -50,8 +50,8 @@ func (*Module) Info() module.Info {
 // CLIs exist, which sockets exist and whether this user may use them, and
 // the state of the units that matter.
 const CmdProbe = `echo "uid=$(id -u)"; echo "host=$(hostname)"; ` +
-	`for b in docker podman; do command -v "$b" >/dev/null 2>&1 && echo "bin=$b"; done; ` +
-	`for s in /run/docker.sock /var/run/docker.sock /run/podman/podman.sock "/run/user/$(id -u)/podman/podman.sock"; do ` +
+	`for b in docker podman crictl; do command -v "$b" >/dev/null 2>&1 && echo "bin=$b"; done; ` +
+	`for s in /run/docker.sock /var/run/docker.sock /run/podman/podman.sock "/run/user/$(id -u)/podman/podman.sock" /run/containerd/containerd.sock /run/crio/crio.sock; do ` +
 	`if [ -S "$s" ]; then if [ -r "$s" ] && [ -w "$s" ]; then echo "sock=$s rw"; else echo "sock=$s denied"; fi; fi; done; ` +
 	`systemctl show -p Id -p LoadState -p ActiveState -p UnitFileState docker.service podman.socket firewalld.service ufw.service 2>/dev/null; true`
 
@@ -141,6 +141,16 @@ func (p probe) candidates(want []string) []candidate {
 		c.socket, c.sockOK = sock("/run/docker.sock", "/var/run/docker.sock")
 		c.root = !c.sockOK && p.uid != 0
 		out = append(out, c)
+	}
+	if use(container.CRI) && p.bins["crictl"] {
+		// containerd or CRI-O, as Kubernetes nodes run them; the socket is
+		// root's. Docker's own containerd has no CRI and is skipped.
+		for _, s := range []string{"/run/crio/crio.sock", "/run/containerd/containerd.sock"} {
+			if _, found := p.sockets[s]; found {
+				out = append(out, candidate{rt: container.Runtime{ID: container.CRI, Name: "cri"}, bin: "crictl", socket: s, root: p.uid != 0})
+				break
+			}
+		}
 	}
 	if p.bins["podman"] {
 		if use(container.Podman) {
@@ -261,6 +271,10 @@ func gather(ctx context.Context, env *module.Env) (*host, exec, error) {
 
 	for _, c := range h.probe.candidates(stringsVar(vars, "container_runtimes")) {
 		var why []string
+		if c.rt.ID == container.CRI {
+			h.readCRI(ctx, x, c, opts)
+			continue
+		}
 		if c.rt.ID == container.Docker {
 			// Connecting to a socket-activated docker.socket would start
 			// the daemon; nav never starts anything.
@@ -320,6 +334,28 @@ func gather(ctx context.Context, env *module.Env) (*host, exec, error) {
 		h.runCollector(ctx, env, x)
 	}
 	return h, x, nil
+}
+
+// readCRI reads containerd or CRI-O through crictl, as root.
+func (h *host) readCRI(ctx context.Context, x exec, c candidate, opts container.Options) {
+	if c.root && !x.sudo {
+		h.unavailable[container.CRI] = "crictl needs root: " + errNeedsRoot.Error()
+		return
+	}
+	run := func(ctx context.Context, cmd string) (string, error) { return x.run(ctx, cmd, c.root) }
+	s, err := container.ReadCRI(ctx, run, c.socket, c.rt, opts)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "unknown service runtime.v1"):
+		// containerd without its CRI plugin: Docker's.
+	case err != nil:
+		h.unavailable[container.CRI] = err.Error()
+	default:
+		s.Runtime.Via = "crictl"
+		if c.root && x.uid != 0 {
+			s.Runtime.Via = "crictl+sudo"
+		}
+		h.add(s, nil)
+	}
 }
 
 func unitEnabled(u unit) string {
@@ -483,4 +519,11 @@ func stringsVar(vars map[string]any, key string) []string {
 		return strings.Fields(strings.ReplaceAll(v, ",", " "))
 	}
 	return nil
+}
+
+func strVar(vars map[string]any, key, def string) string {
+	if v, ok := vars[key]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	return def
 }

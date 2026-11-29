@@ -80,7 +80,10 @@ subnets that overlap the host's routes (and, through the saved map,
 other devices' addresses), IPv4 forwarding and Docker's firewall rules,
 storage and unbounded logs. Containers appear in `nav map` behind their
 host's veth or bridge, and their MTU is checked against the switch port
-the host plugs into. With `collector_push: true`
+the host plugs into. containerd and CRI-O are read through crictl, and
+`nav container images` lists running images by digest for a scanner whose
+reports `container.image-cves` then reads. The pushed collector runs under
+Landlock, so the kernel forbids it any file write or TCP connection. With `collector_push: true`
 nav also copies a 1.2 MB Linux helper (`nav-collector`) to the host, runs
 it once (as root through sudo when allowed) and it deletes itself; it reads
 each container's interfaces, MTU, routes and DNS from inside its network

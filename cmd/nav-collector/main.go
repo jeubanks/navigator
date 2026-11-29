@@ -45,6 +45,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 65
 	}
 	agent.Harden()
+	// From here on the kernel forbids the collector any file write and,
+	// on Linux 6.7 and later, any TCP socket.
+	sandbox, err := agent.Lockdown()
+	if err != nil {
+		sandbox = "none: " + err.Error()
+	}
 	limits := req.Limits
 	if limits.Procs > 0 {
 		runtime.GOMAXPROCS(limits.Procs)
@@ -65,6 +71,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	resp := agent.Run(ctx, "", req, build)
+	resp.Sandbox = sandbox
 	out := encode(resp, limits.MaxOutputMB<<20)
 	if _, err := stdout.Write(out); err != nil {
 		return 1

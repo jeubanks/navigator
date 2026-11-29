@@ -2,10 +2,12 @@ package container
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jeubanks/navigator/pkg/container"
 	"github.com/jeubanks/navigator/pkg/module"
 )
 
@@ -43,6 +45,7 @@ func TestCheckNavdevSockets(t *testing.T) {
 		"container.exposure":     module.StatusWarn,
 		"container.privileges":   module.StatusPass,
 		"container.image-age":    module.StatusWarn,
+		"container.image-cves":   module.StatusSkip,
 		"container.limits":       module.StatusPass,
 		"container.subnets":      module.StatusPass,
 		"container.mtu":          module.StatusPass,
@@ -266,4 +269,80 @@ func mustCheck(t *testing.T, rec *recording, vars map[string]any) []module.Check
 		t.Fatal(err)
 	}
 	return rs
+}
+
+func TestCRIThroughCrictl(t *testing.T) {
+	rec := loadRecording(t)
+	withNow(t, rec.RecordedAt)
+	probe := rec.Commands[CmdProbe]
+	probe.Stdout = strings.Replace(probe.Stdout, "bin=docker\n", "bin=docker\nbin=crictl\nsock=/run/crio/crio.sock denied\n", 1)
+	rec.Commands[CmdProbe] = probe
+	read := func(name string) string {
+		b, err := os.ReadFile("../../pkg/container/testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	v, c, p, i := container.CRICommands("/run/crio/crio.sock")
+	for cmd, out := range map[string]string{
+		v: "RuntimeName:  cri-o\nRuntimeVersion:  1.31.1\n", c: read("crictl-ps.json"), p: read("crictl-pods.json"), i: read("crictl-images.json"),
+	} {
+		rec.Commands["sudo -n sh -c "+shellQuote(cmd)] = recorded{Stdout: out}
+	}
+	f, err := New().Collect(context.Background(), newEnv(&replay{rec: rec}, map[string]any{"sudo": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := f.Data["runtimes"].(map[string]any)["cri"].(map[string]any)
+	if rt["name"] != "cri-o" || rt["via"] != "crictl+sudo" {
+		t.Errorf("cri runtime = %v", rt)
+	}
+	cs := f.Data["containers"].(map[string]any)["cri"].([]any)
+	if len(cs) != 2 || cs[0].(map[string]any)["pod"] != "shop/api-7f9c" {
+		t.Errorf("cri containers = %v", cs)
+	}
+	got := checksByID(t, mustCheck(t, rec, map[string]any{"sudo": true}))
+	if m := got["container.restart-loop"].Message; !strings.Contains(m, "cri/api has restarted 7 times") {
+		t.Errorf("restart-loop: %s", m)
+	}
+	// Without sudo CRI is noted as needing root.
+	f, _ = New().Collect(context.Background(), newEnv(&replay{rec: rec}, nil))
+	if u, _ := f.Data["unavailable"].(map[string]any); u == nil || !strings.Contains(u["cri"].(string), "needs root") {
+		t.Errorf("unavailable = %v", f.Data["unavailable"])
+	}
+}
+
+func TestImageCVEs(t *testing.T) {
+	rec := loadRecording(t)
+	withNow(t, rec.RecordedAt)
+	dir := t.TempDir()
+	trivy := `{"ArtifactName": "nginx", "CreatedAt": "2026-11-28T20:00:00Z",
+	  "Metadata": {"ImageID": "sha256:c0ffee", "RepoDigests": ["nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3"]},
+	  "Results": [{"Vulnerabilities": [
+	    {"VulnerabilityID": "CVE-2026-0001", "Severity": "CRITICAL", "FixedVersion": "1.2"},
+	    {"VulnerabilityID": "CVE-2026-0002", "Severity": "HIGH"},
+	    {"VulnerabilityID": "CVE-2026-0003", "Severity": "LOW"}]}]}`
+	grype := `{"matches": [{"vulnerability": {"id": "CVE-2026-0009", "severity": "Medium", "fix": {"state": "fixed"}}}],
+	  "source": {"target": {"userInput": "busybox", "imageID": "sha256:feedface", "repoDigests": ["busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"]}},
+	  "descriptor": {"name": "grype", "timestamp": "2026-11-28T20:00:00Z"}}`
+	for name, body := range map[string]string{"nginx.json": trivy, "busybox.json": grype, "junk.json": "[]"} {
+		if err := os.WriteFile(dir+"/"+name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := checksByID(t, mustCheck(t, rec, map[string]any{"container_cve_reports": []any{dir + "/*.json"}}))
+	r := got["container.image-cves"]
+	for _, want := range []string{"nginx (used by docker/web): 1 critical (1 fixable), 1 high (0 fixable) per trivy, e.g. CVE-2026-0001 CVE-2026-0002",
+		"report not read",
+		// Podman's nginx is the same image by digest.
+		"docker.io/library/nginx:latest (used by podman-rootless/web): 1 critical"} {
+		if r.Status != module.StatusFail || !strings.Contains(r.Message, want) {
+			t.Errorf("image-cves lacks %q: %s %s", want, r.Status, r.Message)
+		}
+	}
+	got = checksByID(t, mustCheck(t, rec, map[string]any{"container_cve_reports": []any{dir + "/nginx.json"}, "container_cve_fail": "none", "container_cve_warn": "critical"}))
+	if r := got["container.image-cves"]; r.Status != module.StatusWarn {
+		t.Errorf("with fail none: %s %s", r.Status, r.Message)
+	}
 }

@@ -146,6 +146,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		newKnownHostsCmd(o),
 		newInitCmd(o),
 		newCollectorCmd(o),
+		newContainerCmd(o),
 	)
 	return root
 }
