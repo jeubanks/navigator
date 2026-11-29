@@ -319,7 +319,10 @@ func TestCheckHosts(t *testing.T) {
 			"linux.mtu": module.StatusPass, "linux.if-errors": module.StatusPass, "linux.dns": module.StatusWarn,
 			"linux.hostname": module.StatusPass, "linux.rp-filter": module.StatusPass, "linux.ip-forwarding": module.StatusPass,
 			"linux.nm-drift": module.StatusPass,
+			"linux.ntp":      module.StatusPass, "linux.ntp-sources": module.StatusPass, "linux.ntp-servers": module.StatusSkip,
 		}, map[string]string{
+			"linux.ntp":           "chrony synchronized to 10.0.10.1, stratum 3, offset -1µs",
+			"linux.ntp-sources":   "1 of 1 sources reachable, following 10.0.10.1",
 			"linux.default-route": "default via 10.0.10.1 dev ens18",
 			"linux.if-errors":     "errors under 0.1% of packets on 2 interface(s), none rising over 2s",
 			"linux.dns":           `search domain "local" is under .local, which is reserved for mDNS (RFC 6762); unicast DNS lookups in it are unreliable`,
@@ -333,7 +336,10 @@ func TestCheckHosts(t *testing.T) {
 			"linux.default-route": module.StatusPass, "linux.addresses": module.StatusPass, "linux.links": module.StatusPass,
 			"linux.mtu": module.StatusPass, "linux.if-errors": module.StatusWarn, "linux.dns": module.StatusWarn,
 			"linux.hostname": module.StatusWarn, "linux.rp-filter": module.StatusWarn, "linux.ip-forwarding": module.StatusPass,
+			"linux.ntp": module.StatusFail, "linux.ntp-sources": module.StatusFail, "linux.ntp-servers": module.StatusSkip,
 		}, map[string]string{
+			"linux.ntp":           "systemd-timesyncd is not synchronized: no source is reachable",
+			"linux.ntp-sources":   "none of 1 sources reachable: ntp.example.com (192.0.2.123)",
 			"linux.links":         "4 configured interface(s) up with link",
 			"linux.mtu":           "MTUs consistent (1500, 9000)",
 			"linux.if-errors":     "eno2: 80.77% of packets had errors (42 rx, 0 tx, 42 CRC); eno2: errors rising, +3 in 2s",

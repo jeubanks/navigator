@@ -52,7 +52,7 @@ func TestCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(checks) != 16 {
+	if len(checks) != 19 {
 		t.Fatalf("got %d checks", len(checks))
 	}
 	// This fixture has no df, systemctl or ip output, so those checks skip.

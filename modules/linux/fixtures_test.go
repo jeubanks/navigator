@@ -72,6 +72,16 @@ var fixtureFiles = map[string]string{
 	CmdRules4:          "ip-rules4",
 	CmdFQDN:            "fqdn",
 	CmdNMDevices:       "nm-devices",
+	CmdTimeUnits:       "time-units",
+	CmdChronyTracking:  "chrony-tracking",
+	CmdChronySources:   "chrony-sources",
+	CmdChronyConf:      "chrony-conf",
+	CmdTimesync:        "timesync-status",
+	CmdTimesyncCf:      "timesync-show",
+	CmdNtpqPeers:       "ntpq-peers",
+	CmdNtpqVars:        "ntpq-rv",
+	CmdNTPConf:         "ntp-conf",
+	CmdClock:           "clock",
 
 	netCounterSample(defaultCounterSampleS): "net-counters",
 }

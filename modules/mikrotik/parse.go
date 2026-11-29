@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jeubanks/navigator/pkg/timesync"
 	"github.com/jeubanks/navigator/pkg/topology"
 )
 
@@ -48,6 +49,8 @@ type device struct {
 	Neighbors []topology.Neighbor `json:"neighbors,omitempty"`
 	FDB       []topology.FDBEntry `json:"bridge_hosts,omitempty"`
 	ARP       []topology.ARPEntry `json:"arp,omitempty"`
+
+	NTP *timesync.Status `json:"ntp,omitempty"`
 
 	macs []string // every local MAC, for identity
 }
@@ -169,6 +172,7 @@ func parse(s *snapshot) *device {
 		}
 	}
 	d.Health = parseHealth(s.data[pHealth])
+	d.NTP = parseNTP(s)
 
 	parseInterfaces(s, d)
 	parseBridges(s, d)

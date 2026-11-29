@@ -75,6 +75,16 @@ access:
       # if_drop_warn_pct: 0          # drops per packet; 0 off (Linux counts unknown protocols as drops)
       # net_expect_forwarding: false # unset: warn when forwarding is on and nothing explains it
       # net_ignore_interfaces: [eno2, "wl*"]   # left out of the network checks
+      # Time sync checks (<module>.ntp, .ntp-sources, .ntp-servers; nav ntp).
+      # The same vars work on RouterOS and SNMP targets. Defaults shown.
+      # ntp_check: true              # false: skip the NTP checks on this target
+      # ntp_offset_warn_ms: 100      # offset from the reference the client reports
+      # ntp_offset_fail_ms: 1000
+      # ntp_max_stratum: 0           # warn above this stratum; 0 off
+      # ntp_min_sources: 1           # warn with fewer reachable sources
+      # ntp_servers: [10.0.0.1, ntp1.example.com]   # the servers it must use; unset: not checked
+      # ntp_skew_warn_ms: 500        # clock vs the other targets (ntp.skew), beyond what nav can measure
+      # ntp_skew_fail_ms: 2000
 
   # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
   # SSH password login for a user once that user has a key, unless
@@ -128,6 +138,14 @@ access:
   switches:
     match: {kind: switch}
     timeout: 60s
+
+  # One time policy for every host and switch at a site: profile vars merge
+  # key by key, so this adds to the linux, routeros and snmp profiles.
+  # time-dc1:
+  #   match: {kind: [host, switch], labels: {site: dc1}}
+  #   vars:
+  #     ntp_servers: [10.0.0.1, 10.0.0.2]
+  #     ntp_max_stratum: 4
 
   # Only for targets that name it: access: [breakglass].
   # breakglass:

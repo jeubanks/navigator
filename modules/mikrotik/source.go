@@ -8,7 +8,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// navNow is nav's clock; tests replace it.
+var navNow = time.Now
 
 // record is one RouterOS item: property names to values, as the REST API
 // returns them (every value a string, booleans as "true"/"false").
@@ -71,6 +75,9 @@ const (
 	pARP         = "/ip/arp"
 	pNeighbor    = "/ip/neighbor"
 	pDiscovery   = "/ip/neighbor/discovery-settings"
+	pClock       = "/system/clock"
+	pNTPClient   = "/system/ntp/client"
+	pNTPServers  = "/system/ntp/client/servers" // v7.x
 
 	pRoutingTable = "/routing/table"
 	pVRF          = "/ip/vrf"
@@ -96,7 +103,7 @@ var requiredPaths = []string{pIdentity, pResource}
 var optionalPaths = []string{
 	pRouterboard, pHealth, pInterface, pEthernet, pBonding, pBridge, pBridgePort,
 	pBridgeVLAN, pBridgeHost, pVLAN, pIfList, pIfListMem, pAddress, pARP,
-	pNeighbor, pDiscovery, pIfStats, pEthStats,
+	pNeighbor, pDiscovery, pIfStats, pEthStats, pClock, pNTPClient, pNTPServers,
 	pRoutingTable, pVRF, pBGPConn, pBGPSession, pBGPPeer,
 	pOSPFInst, pOSPFArea, pOSPFIface, pOSPFNbr, pOSPFLSA,
 }
@@ -109,7 +116,7 @@ var routePaths = []string{pRoute, pRoute6}
 var versionPaths = map[string]bool{
 	pRoutingTable: true, pVRF: true, pBGPConn: true, pBGPSession: true, pBGPPeer: true,
 	pOSPFInst: true, pOSPFArea: true, pOSPFIface: true, pOSPFNbr: true, pOSPFLSA: true,
-	pRoute6: true,
+	pRoute6: true, pNTPServers: true,
 }
 
 // noBGP is the query suffix that leaves BGP routes out of a route menu.
@@ -138,7 +145,11 @@ var errSkip = errors.New("not needed for this source")
 
 // snapshot is everything read from one device.
 type snapshot struct {
-	via         string
+	via string
+	// clockBefore and clockAfter are nav's clock around the read of
+	// /system/clock, to compare the device clock with nav's.
+	clockBefore, clockAfter time.Time
+
 	data        map[string][]record
 	unavailable map[string]string
 	bondMembers map[string][]record // bond name to monitor-slaves output
@@ -168,7 +179,11 @@ func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		before := navNow()
 		rs, err := src.get(ctx, p)
+		if p == pClock {
+			s.clockBefore, s.clockAfter = before, navNow()
+		}
 		if errors.Is(err, errSkip) {
 			continue
 		}

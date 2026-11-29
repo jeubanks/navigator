@@ -14,6 +14,7 @@ import (
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
 	"github.com/jeubanks/navigator/pkg/netcheck"
+	"github.com/jeubanks/navigator/pkg/timesync"
 	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/transport"
 )
@@ -64,10 +65,12 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 	if err != nil {
 		return nil, err
 	}
+	// The clock first, alone, so the reading's round trip is short.
+	clock, clockErr := readClock(ctx, tr)
 	r := newRunner(ctx, tr)
 	// Start the OS and unit probes alongside the core commands; the
 	// extended sections pick their commands from them.
-	r.prefetch(append([]string{CmdOSRelease, CmdUnits}, coreCommands...)...)
+	r.prefetch(append([]string{CmdOSRelease, CmdUnits, CmdTimeUnits}, coreCommands...)...)
 	s, err := gather(r)
 	if err != nil {
 		return nil, err
@@ -89,6 +92,9 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 	for k, v := range ext.data {
 		data[k] = v
 	}
+	if m, err := toMap(gatherNTP(r, clock, clockErr)); err == nil {
+		data["ntp"] = m
+	}
 	if len(ext.unavailable) > 0 {
 		data["unavailable"] = ext.unavailable
 		env.Log.Debug("some linux facts unavailable", "sections", ext.unavailable)
@@ -102,6 +108,7 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	if err != nil {
 		return nil, err
 	}
+	clock, clockErr := readClock(ctx, tr)
 	r := newRunner(ctx, tr)
 	sudo := boolVar(env.Target.Vars, "sudo") || env.Target.BecomeCredentials != ""
 	wrap := func(cmd string) string {
@@ -111,7 +118,7 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		return cmd
 	}
 	units := parseUnits(r.get(CmdUnits))
-	pre := append([]string{CmdDf, CmdDfInodes, CmdMounts, CmdServices, CmdBonding}, coreCommands...)
+	pre := append([]string{CmdDf, CmdDfInodes, CmdMounts, CmdServices, CmdBonding, CmdTime, CmdTimeUnits}, coreCommands...)
 	pre = append(pre, routingCommands(units, wrap)...)
 	r.prefetch(append(pre, networkCommands(env.Target.Vars, units)...)...)
 	s, err := gather(r)
@@ -133,6 +140,7 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		netcheck.OSPF("linux.ospf", rt.OSPF),
 		netcheck.LAGs("linux.bonds", lags),
 	}
+	res = append(res, timesync.Check("linux", gatherNTP(r, clock, clockErr), timesync.OptionsFrom(vars))...)
 	return append(res, networkChecks(r, vars, units)...), nil
 }
 

@@ -27,6 +27,7 @@ func (*cliSource) name() string { return "ssh" }
 // returns every property, and v6 prints them as "key: value" lines.
 var singletons = map[string]bool{
 	pIdentity: true, pResource: true, pRouterboard: true, pDiscovery: true,
+	pClock: true, pNTPClient: true,
 }
 
 // menu turns a REST path into CLI words: /interface/bridge/host becomes

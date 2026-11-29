@@ -287,7 +287,7 @@ func (o *options) executeCtx(ctx context.Context, timeoutSet bool, rf *runFlags,
 func newRunCmd(o *options, op, short string) *cobra.Command {
 	rf := &runFlags{}
 	var network string
-	var noTopology, save bool
+	var noTopology, noNTP, save bool
 	cmd := &cobra.Command{
 		Use:   op,
 		Short: short,
@@ -309,6 +309,11 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 					return err
 				}
 				if r != nil {
+					results = append(results, *r)
+				}
+			}
+			if op == string(engine.OpCheck) && !noNTP {
+				if r := o.ntpFleet(results, targets); r != nil {
 					results = append(results, *r)
 				}
 			}
@@ -337,6 +342,7 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 	if op == string(engine.OpCheck) {
 		cmd.Flags().StringVar(&network, "network", "default", "network whose latest saved snapshot feeds the topology checks")
 		cmd.Flags().BoolVar(&noTopology, "no-topology", false, "leave out the topology checks (topology.*) from the latest saved snapshot")
+		cmd.Flags().BoolVar(&noNTP, "no-ntp-fleet", false, "leave out the time checks across targets (ntp.*): clock skew, differing and unreachable time sources")
 	}
 	return cmd
 }

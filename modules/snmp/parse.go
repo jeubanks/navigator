@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeubanks/navigator/pkg/timesync"
 	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/transport/snmp"
 )
@@ -48,6 +49,8 @@ type device struct {
 	Routes          []topology.Route   `json:"routes,omitempty"`
 	DefaultGateways []string           `json:"default_gateways,omitempty"`
 	Routing         *topology.Routing  `json:"routing,omitempty"`
+
+	NTP *timesync.Status `json:"ntp,omitempty"`
 
 	Neighbors []topology.Neighbor `json:"neighbors,omitempty"`
 	FDB       []topology.FDBEntry `json:"fdb,omitempty"`
@@ -136,6 +139,7 @@ func parse(s *snapshot) *device {
 
 	parseEntity(s, d)
 	parseVendor(s, d, ent)
+	d.NTP = parseNTP(s)
 	parseInterfaces(s, d)
 	parseBridge(s, d)
 	parseLAGs(s, d)

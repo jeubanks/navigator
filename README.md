@@ -43,6 +43,14 @@ speed, duplex and MTU mismatches, one-sided neighbours and incomplete LAGs,
 and joins each Linux server with its switch port (VLANs the server tags
 but the port does not carry, MTU above the port's) and every ARP table
 (one address answering from two MACs).
+`nav ntp` (and `nav check`) grades time synchronization: on Linux
+(chrony, systemd-timesyncd or ntpd), RouterOS and SNMP agents with the
+NTPv4-MIB, whether a client runs and is synchronized, its offset, stratum
+and reachable sources, and the servers it must use (`vars.ntp_servers`);
+across targets, clocks that sit apart from the NTP-synchronized ones (nav
+reads every clock and knows the reading to within half the round trip),
+nav's own clock when it is the odd one out, targets that follow different
+time sources and servers some targets cannot reach (docs/time-sync.md).
 `nav discover` maps the inventory, follows neighbours within a scope, saves
 the map and proposes new RouterOS, Linux and SNMP targets (`--write` adds
 them). With `--range` (or no inventory at all) it first sweeps address
@@ -177,7 +185,7 @@ Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
 the sweep flags `--range <cidr|a-b|auto>`, `--timing cautious|balanced|aggressive`,
 `--ports`, `--icmp`, `--snmp <ref>`, `--no-mndp` and `--no-identify`, which
 `nav scan <range|auto>...` takes too;
-`nav check` adds `--network`, `--no-topology` and `--save` (`nav collect`
+`nav check` adds `--network`, `--no-topology`, `--no-ntp-fleet` and `--save` (`nav collect`
 takes `--save` too); `nav tui` takes the
 selection flags, `-m`, `-k`, `-K`, `--network` and `--ascii`. Snapshots,
 projects, runs and baselines live in `$XDG_STATE_HOME/navigator` or

@@ -145,6 +145,15 @@ defaults:
 #       if_drop_warn_pct: 0          # drops per packet; 0 off (if_error_warn_pct below applies too)
 #       net_expect_forwarding: false # unset: warn when forwarding is on and nothing explains it
 #       net_ignore_interfaces: [eno2, "wl*"]   # left out of the network checks
+#       # Time sync, on every platform (nav ntp)
+#       ntp_check: true              # false: skip the NTP checks
+#       ntp_offset_warn_ms: 100      # offset the NTP client reports
+#       ntp_offset_fail_ms: 1000
+#       ntp_max_stratum: 0           # warn above this stratum; 0 off
+#       ntp_min_sources: 1           # warn with fewer reachable sources
+#       ntp_servers: [10.0.0.1]      # servers the target must use; unset: not checked
+#       ntp_skew_warn_ms: 500        # clock vs the other targets, beyond what nav can measure
+#       ntp_skew_fail_ms: 2000
 #       # RouterOS (transport api is the v7 REST API)
 #       rest_scheme: https           # https or http
 #       tls_fingerprint: <sha256 hex of the certificate>

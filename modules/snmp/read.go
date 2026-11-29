@@ -6,14 +6,22 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jeubanks/navigator/pkg/transport/snmp"
 )
 
+// navNow is nav's clock; tests replace it.
+var navNow = time.Now
+
 // snapshot is everything read from one agent: the scalars, and each
 // walked column as rows keyed by index (the OID suffix after the column).
 type snapshot struct {
-	via         string
+	via string
+	// clockBefore and clockAfter are nav's clock around the GET of the
+	// time scalars (hrSystemDate), to compare the agent's clock with nav's.
+	clockBefore, clockAfter time.Time
+
 	scalars     map[string]snmp.PDU
 	cols        map[string][]row
 	unavailable map[string]string
@@ -76,6 +84,14 @@ func read(ctx context.Context, c snmp.Client, via string, lim readLimits) (*snap
 		if _, ok := s.scalar(oSysName); !ok {
 			return nil, errors.New("snmp: the agent returned no system group (sysName, sysObjectID)")
 		}
+	}
+	// The clock and NTP state on their own, timed, so the round trip that
+	// bounds the clock reading is one small request.
+	before := navNow()
+	err := s.get(ctx, c, timeScalars)
+	s.clockBefore, s.clockAfter = before, navNow()
+	if err != nil {
+		s.unavailable["time scalars"] = err.Error()
 	}
 	ent := enterprise(s.str(oSysObjectID))
 	if extra := vendorScalars[ent]; len(extra) > 0 {

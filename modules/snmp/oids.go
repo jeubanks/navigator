@@ -44,6 +44,22 @@ var scalars = []string{
 	oInetCidrRouteNumber, oIPCidrRouteNumber,
 }
 
+// Time scalars, read in their own GET: HOST-RESOURCES-MIB hrSystemDate
+// and the NTPv4-MIB (RFC 5907) ntpEntStatus group.
+const (
+	oHrSystemDate             = ".1.3.6.1.2.1.25.1.2.0"
+	oNtpEntStatusCurrentMode  = ".1.3.6.1.2.1.197.1.2.1.0"
+	oNtpEntStatusStratum      = ".1.3.6.1.2.1.197.1.2.2.0"
+	oNtpEntStatusActiveRefID  = ".1.3.6.1.2.1.197.1.2.3.0"
+	oNtpEntStatusActiveRefNm  = ".1.3.6.1.2.1.197.1.2.4.0"
+	oNtpEntStatusActiveOffset = ".1.3.6.1.2.1.197.1.2.5.0"
+)
+
+var timeScalars = []string{
+	oHrSystemDate, oNtpEntStatusCurrentMode, oNtpEntStatusStratum,
+	oNtpEntStatusActiveRefID, oNtpEntStatusActiveRefNm, oNtpEntStatusActiveOffset,
+}
+
 // vendorScalars are read when sysObjectID names the vendor.
 var vendorScalars = map[int][]string{
 	entMikroTik: {oMtxrSerial, oMtxrFirmware, oMtxrFirmwareUpgrade, oMtxrBoardName, oMtxrVersion},

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jeubanks/navigator/pkg/module"
 	"github.com/jeubanks/navigator/pkg/netcheck"
+	"github.com/jeubanks/navigator/pkg/timesync"
 	"github.com/jeubanks/navigator/pkg/topology"
 )
 
@@ -44,6 +45,7 @@ func (m *Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResu
 	if d.Firmware != nil {
 		out = append(out, checkFirmware(d))
 	}
+	out = append(out, timesync.Check("snmp", d.NTP, timesync.OptionsFrom(t.Vars))...)
 	for i := range out {
 		out[i].Module, out[i].Target = "snmp", t.Name
 	}
