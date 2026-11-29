@@ -21,13 +21,18 @@ const (
 	CmdServices       = "systemctl list-units --type=service --all --no-legend --no-pager --plain"
 	CmdServicesOnBoot = "systemctl list-unit-files --type=service --state=enabled --no-legend --no-pager"
 	CmdBlockDevices   = "lsblk -J -b -o NAME,KNAME,PKNAME,TYPE,SIZE,ROTA,RO,MODEL,SERIAL,TRAN,FSTYPE,MOUNTPOINT"
-	CmdDf             = "df -PT -B1"
-	CmdDfInodes       = "df -Pi"
-	CmdMounts         = "cat /proc/mounts"
-	CmdPasswd         = "getent passwd"
-	CmdLoginDefs      = "grep -E '^(UID_MIN|UID_MAX)' /etc/login.defs"
-	CmdAdminGroups    = "getent group wheel sudo admin"
-	CmdWho            = "who"
+	// -l: local file systems only. df calls statfs on every file system
+	// it lists, and on an NFS or SMB mount whose server is gone that call
+	// blocks in uninterruptible sleep: df hangs, cannot be killed, and stays
+	// on the host. Network file systems are read without touching them
+	// (see docs/network-storage.md).
+	CmdDf          = "df -PT -B1 -l"
+	CmdDfInodes    = "df -Pi -l"
+	CmdMounts      = "cat /proc/mounts"
+	CmdPasswd      = "getent passwd"
+	CmdLoginDefs   = "grep -E '^(UID_MIN|UID_MAX)' /etc/login.defs"
+	CmdAdminGroups = "getent group wheel sudo admin"
+	CmdWho         = "who"
 
 	// Package counts, chosen by OS family.
 	// --nodigest --nosignature skips verifying every header, which takes
