@@ -1,0 +1,4 @@
+{"items": [
+ {"id": "p1", "metadata": {"name": "api-7f9c", "namespace": "shop"}, "state": "SANDBOX_READY"},
+ {"id": "p2", "metadata": {"name": "coredns-5d78c9869d-x2k4p", "namespace": "kube-system"}, "state": "SANDBOX_READY"}
+]}

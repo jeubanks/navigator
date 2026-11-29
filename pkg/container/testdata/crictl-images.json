@@ -1,0 +1,5 @@
+{"images": [
+ {"id": "sha256:1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff", "repoTags": ["registry.example/api:1.4"], "repoDigests": ["registry.example/api@sha256:9999"], "size": "52428800"},
+ {"id": "sha256:aaaa222233334444555566667777888899990000aaaabbbbccccddddeeeeffff", "repoTags": ["registry.k8s.io/coredns/coredns:v1.11.3"], "repoDigests": [], "size": "18000000"},
+ {"id": "sha256:bbbb222233334444555566667777888899990000aaaabbbbccccddddeeeeffff", "repoTags": ["registry.k8s.io/pause:3.9"], "repoDigests": [], "size": "300000"}
+]}

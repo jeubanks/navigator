@@ -39,6 +39,7 @@ type collectorRun struct {
 	Dir      string `json:"dir,omitempty"`
 	Millis   int64  `json:"duration_ms,omitempty"`
 	EUID     int    `json:"euid,omitempty"`
+	Sandbox  string `json:"sandbox,omitempty"`
 	Truncate bool   `json:"truncated,omitempty"`
 }
 
@@ -72,7 +73,7 @@ func (h *host) runCollector(ctx context.Context, env *module.Env, x exec) {
 	r := res.Response
 	h.collector = collectorRun{
 		Ran: true, AsRoot: p.asRoot, Arch: res.Build.GOARCH, Source: res.Build.Source, SHA256: res.Build.SHA256,
-		Dir: res.Dir, Millis: res.Duration.Milliseconds(), EUID: r.EUID, Truncate: r.Truncated,
+		Dir: res.Dir, Millis: res.Duration.Milliseconds(), EUID: r.EUID, Truncate: r.Truncated, Sandbox: r.Sandbox,
 	}
 	env.Log.Info("collector ran", "dir", res.Dir, "arch", res.Build.GOARCH, "root", p.asRoot, "took", res.Duration)
 	var netns protocol.NetnsResult

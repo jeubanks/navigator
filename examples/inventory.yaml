@@ -87,7 +87,7 @@ access:
       # ntp_skew_warn_ms: 500        # clock vs the other targets (ntp.skew), beyond what nav can measure
       # ntp_skew_fail_ms: 2000
       # Container checks (module container: Docker and Podman; defaults shown).
-      # container_runtimes: [docker, podman, podman-rootless]   # default: every runtime found
+      # container_runtimes: [docker, podman, podman-rootless, cri]   # default: every runtime found (cri: containerd or CRI-O via crictl, sudo)
       # container_socket_forward: true   # read the engine API over SSH unix-socket forwarding; false: CLI only
       # container_redact_env: true   # keep env var names only, hide secret-looking label values
       # container_workers: 4         # inspect requests at once
@@ -98,6 +98,10 @@ access:
       # container_require_memory_limit: false   # warn on running containers with no memory limit
       # container_cpu_overcommit: 2.0   # warn when CPU limits add up to more than this × host CPUs
       # container_log_max_mb: 1024   # warn on larger log files; 0 off
+      # container_cve_reports: []    # Trivy or Grype JSON reports on this machine (globs), from images
+      #                              # listed by nav container images --refs; nav never scans itself
+      # container_cve_fail: critical # severity that fails container.image-cves; none off
+      # container_cve_warn: high
       # Remote collector (docs/remote-collector.md): nav copies a small Linux
       # binary to the host, runs it once and it deletes itself. Off by default;
       # a project can forbid it with policy.collector_push: deny in project.yaml.

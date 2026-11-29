@@ -1,0 +1,11 @@
+{"containers": [
+ {"id": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90", "podSandboxId": "p1", "metadata": {"name": "api", "attempt": 7},
+  "image": {"image": "registry.example/api:1.4"}, "imageRef": "sha256:1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+  "state": "CONTAINER_EXITED", "createdAt": "1795900000000000000", "labels": {"io.kubernetes.pod.name": "api-7f9c", "io.kubernetes.pod.namespace": "shop"}},
+ {"id": "0f0e0d0c0b0a09080706050403020100f0e0d0c0b0a090807060504030201000", "podSandboxId": "p1", "metadata": {"name": "api", "attempt": 6},
+  "image": {"image": "registry.example/api:1.4"}, "imageRef": "sha256:1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+  "state": "CONTAINER_EXITED", "createdAt": "1795890000000000000", "labels": {}},
+ {"id": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100", "podSandboxId": "p2", "metadata": {"name": "coredns", "attempt": 0},
+  "image": {"image": "registry.k8s.io/coredns/coredns:v1.11.3"}, "imageRef": "sha256:aaaa222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+  "state": "CONTAINER_RUNNING", "createdAt": "1795800000000000000", "labels": {"io.kubernetes.container.name": "coredns"}}
+]}

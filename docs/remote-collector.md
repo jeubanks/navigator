@@ -1,9 +1,11 @@
 # Container analysis and the remote collector
 
 Status: phases C1 (containers without push), C2 (the collector), C3
-(packaging) and C4 (the map and network depth) are built; see [What C1 built](#what-c1-built),
-[What C2 built](#what-c2-built), [What C3 built](#what-c3-built) and
-[What C4 built](#what-c4-built). C5 is design.
+(packaging), C4 (the map and network depth) and C5 (extensions) are
+built; see [What C1 built](#what-c1-built),
+[What C2 built](#what-c2-built), [What C3 built](#what-c3-built),
+[What C4 built](#what-c4-built) and [What C5 built](#what-c5-built).
+Kubernetes nodes wait for the Kubernetes phase.
 
 Navigator stays agentless. SSH plus the commands a stock Linux host ships
 remains the default way to read a host, and nothing is ever installed on a
@@ -954,6 +956,39 @@ plan/apply phase's audit trail.
   `FirewallBackend`), since a firewall reload or an `nft flush` removes
   them.
 
+## What C5 built
+
+- **Kernel-enforced collector.** Right after deleting itself the
+  collector applies a Landlock ruleset to every thread
+  (`syscall.AllThreadsSyscall`, after `PR_SET_NO_NEW_PRIVS`): no creating,
+  writing, truncating, renaming or removing any file, and on Landlock ABI
+  4 and later (Linux 6.7+) no TCP bind or connect. Reads (`/proc`, `/sys`,
+  netlink, `setns`, `statfs`, the read probe's `O_DIRECT` reads) still
+  work. The response says what was enforced (`landlock ABI 6: no file
+  writes, no TCP` on navdev) and nav keeps it in the collector facts; on a
+  kernel without Landlock the collector runs as before and says so. A
+  test re-executes itself under Landlock on navdev and checks that a write,
+  a remove and a TCP listen are refused while a read works. A seccomp
+  filter was not added: Landlock already covers what the collector must
+  never do.
+- **containerd and CRI-O** (Kubernetes nodes) through `crictl` with an
+  explicit `--runtime-endpoint` on `/run/containerd/containerd.sock` or
+  `/run/crio/crio.sock`, as root: `version`, `ps -a`, `pods` and `images`,
+  all `-o json`. Older attempts of a container collapse to the newest,
+  whose CRI attempt number is its restart count; pods are named
+  `namespace/name`. A containerd without its CRI plugin (Docker's own) is
+  skipped silently. Tested on recorded-shape output; the lab has no CRI
+  runtime.
+- **Vulnerability hook.** nav does not scan images. `nav container images`
+  lists the images running on the selected targets with their repo
+  digests (`--refs` prints one reference per line for a scanner), and
+  `container.image-cves` reads Trivy or Grype JSON reports from
+  `container_cve_reports` (globs on this machine), matches them to running
+  containers by image ID or repo digest, and fails at
+  `container_cve_fail` (critical) or warns at `container_cve_warn` (high),
+  with counts, how many are fixable and example IDs. Images with no report
+  are named so they can be scanned.
+
 ## Phased implementation plan
 
 Each phase ends merged to `develop` with tests, docs and the inventory
@@ -965,7 +1000,7 @@ examples updated, and is usable on its own.
 | **C2. Collector and push** (built) | `cmd/nav-collector`, `pkg/collector` protocol and Session, `pkg/collector/agent` tasks (`runtime.inventory`, `netns.scan`, `cgroup.stats`), upload script with directory search, noexec detection, self-delete, sweep, limits, deadline, the root path through `RunPrivileged`; `Env.Collector`; embedded builds through `make build` and the `embedcollector` tag; `collector:` options and the project `policy:`; push logging; container.mtu, container.dns, oom from cgroups | `nav check` on navdev pushes, runs as user and as root, leaves nothing behind (checked by listing the candidate directories), and falls back cleanly with push denied or `/run/user` noexec |
 | **C3. Packaging and integrity** (built) | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
 | **C4. Network depth and the map** (built) | containers as map devices behind host bridges (veth peers), `topology.container-mtu-mismatch` against the switch port, subnet overlap against the site map, container.forwarding with iptables via sudo | `nav map` on the lab shows navdev's containers and the MTU check carries through to switch1's port (read-only) |
-| **C5. Extensions** | CVE hook (image digests and SBOM export for an external scanner), minimal CRI client in the collector, Landlock and seccomp hardening, Kubernetes node integration once the Kubernetes phase starts | as each lands |
+| **C5. Extensions** (built, except Kubernetes nodes) | CVE hook (image digests and SBOM export for an external scanner), minimal CRI client in the collector, Landlock and seccomp hardening, Kubernetes node integration once the Kubernetes phase starts | as each lands |
 
 C1 is useful by itself and does not depend on any decision below. C2 and
 C3 are where the open questions matter.

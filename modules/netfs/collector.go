@@ -25,6 +25,7 @@ type collectorRun struct {
 	AsRoot     bool   `json:"as_root,omitempty"`
 	Namespaces int    `json:"namespaces,omitempty"` // with network mounts
 	Millis     int64  `json:"duration_ms,omitempty"`
+	Sandbox    string `json:"sandbox,omitempty"`
 }
 
 var containerCgroup = regexp.MustCompile(`(?:docker-|libpod-|cri-containerd-|crio-)([0-9a-f]{12})[0-9a-f]*\.scope|/docker/([0-9a-f]{12})`)
@@ -76,7 +77,7 @@ func (h *host) runCollector(ctx context.Context, env *module.Env, x exec, checks
 		h.unavailable["collector"] = err.Error()
 		return
 	}
-	h.collector = collectorRun{Ran: true, AsRoot: p.AsRoot, Millis: res.Duration.Milliseconds()}
+	h.collector = collectorRun{Ran: true, AsRoot: p.AsRoot, Millis: res.Duration.Milliseconds(), Sandbox: res.Response.Sandbox}
 	for _, r := range res.Response.Results {
 		if !r.OK {
 			h.unavailable["collector "+r.ID] = r.Error

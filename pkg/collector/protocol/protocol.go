@@ -100,8 +100,11 @@ type Response struct {
 	Collector    Build    `json:"collector"`
 	Capabilities []string `json:"capabilities"`
 	EUID         int      `json:"euid"`
-	Results      []Result `json:"results"`
-	Truncated    bool     `json:"truncated,omitempty"`
+	// Sandbox says what the kernel enforces on the collector (Landlock:
+	// no file writes, no TCP), or why nothing is.
+	Sandbox   string   `json:"sandbox,omitempty"`
+	Results   []Result `json:"results"`
+	Truncated bool     `json:"truncated,omitempty"`
 }
 
 // Build identifies the collector binary.
