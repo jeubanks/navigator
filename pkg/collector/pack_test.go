@@ -26,7 +26,7 @@ func testPack(t *testing.T, version string) ([]byte, ed25519.PublicKey) {
 	}
 	m := builds.Manifest{Version: version, Files: map[string]builds.File{}}
 	files := map[string][]byte{}
-	for _, arch := range []string{"amd64", "s390x"} {
+	for _, arch := range []string{"amd64", "ppc64le"} {
 		raw := []byte("collector for " + arch)
 		var gz bytes.Buffer
 		zw := gzip.NewWriter(&gz)
@@ -88,7 +88,7 @@ func TestPackRoundTripAndTampering(t *testing.T) {
 	if _, err := ReadPack(bytes.NewReader(evilManifest), pub); !errors.Is(err, ErrBadSig) {
 		t.Errorf("edited manifest: %v", err)
 	}
-	evilBuild := rewrite(t, pack, "nav-collector-linux-s390x.gz", func([]byte) []byte {
+	evilBuild := rewrite(t, pack, "nav-collector-linux-ppc64le.gz", func([]byte) []byte {
 		var gz bytes.Buffer
 		zw := gzip.NewWriter(&gz)
 		_, _ = zw.Write([]byte("something else entirely"))
@@ -119,18 +119,18 @@ func TestImportCacheAndLookup(t *testing.T) {
 	if _, err := Import(bytes.NewReader(pack), cache, pub); err != nil {
 		t.Fatal(err)
 	}
-	b, err := Lookup("s390x", "", "1.2.3")
+	b, err := Lookup("ppc64le", "", "1.2.3")
 	if err != nil || b.Source != "cache" || b.Version != "1.2.3" {
 		t.Fatalf("lookup = %+v, %v", b, err)
 	}
-	if _, err := Lookup("riscv64", "", "1.2.3"); !errors.Is(err, ErrNoBuild) {
+	if _, err := Lookup("arm64", "", "1.2.3"); !errors.Is(err, ErrNoBuild) {
 		t.Errorf("missing arch: %v", err)
 	}
 	// Tampering with the cache after import is caught on use.
-	if err := os.WriteFile(filepath.Join(cache, "1.2.3", "nav-collector-linux-s390x.gz"), []byte("junk"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "1.2.3", "nav-collector-linux-ppc64le.gz"), []byte("junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Lookup("s390x", "", "1.2.3"); err == nil {
+	if _, err := Lookup("ppc64le", "", "1.2.3"); err == nil {
 		t.Error("tampered cache accepted")
 	}
 }

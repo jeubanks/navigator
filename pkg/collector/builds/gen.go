@@ -2,12 +2,12 @@
 
 // gen builds nav-collector, gzips each build and writes a manifest.
 //
-// make collectors runs it for the builds embedded in nav (linux amd64,
-// arm64 and arm) into pkg/collector/builds/files:
+// make collectors runs it for the builds embedded in nav (linux amd64 and
+// arm64) into pkg/collector/builds/files:
 //
 //	go run ./pkg/collector/builds/gen.go -version v1.2.3 -commit abc1234
 //
-// For a release it also builds every Linux platform and writes the signed
+// For a release it also builds ppc64le and writes the signed
 // collector pack (see pkg/collector/pack.go):
 //
 //	go run ./pkg/collector/builds/gen.go -all -out dist/collectors \
@@ -37,10 +37,11 @@ import (
 	"github.com/jeubanks/navigator/pkg/collector/builds"
 )
 
-// Embedded are the builds nav carries; All adds the ones only the pack has.
+// Embedded are the builds nav carries; all adds the ones only the pack
+// has. 32-bit ARM, 386, riscv64 and s390x hosts are read over plain SSH.
 var (
-	embedded = []string{"amd64", "arm64", "arm"}
-	all      = []string{"amd64", "arm64", "arm", "386", "riscv64", "ppc64le", "s390x"}
+	embedded = []string{"amd64", "arm64"}
+	all      = []string{"amd64", "arm64", "ppc64le"}
 )
 
 // maxGzipped is the size budget for one gzipped build.
@@ -84,7 +85,7 @@ func main() {
 	for _, arch := range archs {
 		bin := filepath.Join(tmp, "nav-collector-linux-"+arch)
 		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", ldflags, "-o", bin, "./cmd/nav-collector")
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch, "GOARM=6", "GOAMD64=v1", "GO386=softfloat")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch, "GOAMD64=v1")
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			log.Fatalf("%s: %v", arch, err)

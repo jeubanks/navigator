@@ -15,10 +15,10 @@ all: lint test build ## Lint, test and build
 build: collectors ## Build bin/nav with the nav-collector builds embedded
 	CGO_ENABLED=0 go build -trimpath -tags embedcollector -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/nav
 
-collectors: ## Build nav-collector for linux amd64, arm64 and arm into pkg/collector/builds/files
+collectors: ## Build nav-collector for linux amd64 and arm64 into pkg/collector/builds/files
 	go run ./pkg/collector/builds/gen.go -version $(VERSION) -commit $(COMMIT)
 
-pack: ## Build every Linux nav-collector and a signed pack in dist/ (needs NAV_COLLECTOR_SIGNING_KEY)
+pack: ## Build nav-collector for amd64, arm64 and ppc64le and a signed pack in dist/ (needs NAV_COLLECTOR_SIGNING_KEY)
 	mkdir -p dist
 	go run ./pkg/collector/builds/gen.go -all -version $(VERSION) -commit $(COMMIT) -out dist/collectors \
 		-pack dist/nav-collectors_$(VERSION).tar.gz -sign-key env:NAV_COLLECTOR_SIGNING_KEY

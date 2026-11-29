@@ -21,12 +21,13 @@ func newCollectorCmd(o *options) *cobra.Command {
 		Short: "Manage the nav-collector builds nav can push to Linux targets",
 		Long: `nav-collector is the short-lived helper nav copies to a Linux target, runs
 once and removes (collector_push: true; see docs/remote-collector.md).
-Release builds of nav embed it for linux amd64, arm64 and arm. Other
-platforms (386, riscv64, ppc64le, s390x) come in the release's signed
-collector pack: nav collector fetch downloads it, and nav collector import
+Release builds of nav embed it for linux amd64 and arm64. ppc64le (IBM
+Power) comes in the release's signed collector pack, with the other two:
+nav collector fetch downloads it, and nav collector import
 loads one copied in by hand, for sites with no internet. Packs are
 verified offline against the signing key built into nav, and verified
-again from the cache every time a build is used.`,
+again from the cache every time a build is used. Hosts on other CPUs
+(32-bit ARM, 386, RISC-V, s390x) are read over plain SSH only.`,
 		Annotations: map[string]string{noScopeAnnotation: "true"},
 	}
 	cmd.AddCommand(newCollectorListCmd(o), newCollectorImportCmd(o), newCollectorFetchCmd(o), newCollectorVerifyCmd(o))

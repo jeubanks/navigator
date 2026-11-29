@@ -9,7 +9,7 @@ import "io/fs"
 type Manifest struct {
 	Version string          `json:"version"`
 	Commit  string          `json:"commit"`
-	Files   map[string]File `json:"files"` // by GOARCH: amd64, arm64, arm
+	Files   map[string]File `json:"files"` // by GOARCH: amd64, arm64 (ppc64le in packs)
 }
 
 // File is one gzipped build; SHA256 and Size are of the uncompressed binary.

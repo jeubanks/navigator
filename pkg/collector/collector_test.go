@@ -21,9 +21,7 @@ func TestParsePlatform(t *testing.T) {
 	for out, want := range map[string]string{
 		"Linux\nx86_64\n6.12.0\nhave=gzip\nhave=sha256sum\n": "amd64",
 		"Linux\naarch64\n6.1.0-rpi\nhave=gzip\n":             "arm64",
-		"Linux\narmv7l\n5.15.0\nhave=gzip\n":                 "arm",
-		"Linux\narmv6l\n5.10.0\nhave=gzip\n":                 "arm",
-		"Linux\ni686\n4.19.0\nhave=gzip\n":                   "386",
+		"Linux\nppc64le\n5.14.0\nhave=gzip\n":                "ppc64le",
 	} {
 		p, err := ParsePlatform(out)
 		if err != nil || p.GOARCH != want {
@@ -33,6 +31,9 @@ func TestParsePlatform(t *testing.T) {
 	for _, out := range []string{
 		"Darwin\narm64\n24.0.0\nhave=gzip\n",
 		"Linux\nmips\n5.4.0\nhave=gzip\n",
+		"Linux\narmv7l\n5.15.0\nhave=gzip\n",
+		"Linux\ni686\n4.19.0\nhave=gzip\n",
+		"Linux\ns390x\n5.14.0\nhave=gzip\n",
 		"Linux\nx86_64\n2.6.32-754.el6\nhave=gzip\n",
 		"Linux\nx86_64\n6.12.0\n",
 		"garbage",

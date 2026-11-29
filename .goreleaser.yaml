@@ -1,7 +1,7 @@
 version: 2
 
-# nav-collector (docs/remote-collector.md): the linux amd64, arm64 and arm
-# builds are embedded in nav; every Linux build also goes into the signed
+# nav-collector (docs/remote-collector.md): the linux amd64 and arm64
+# builds are embedded in nav; they and ppc64le go into the signed
 # collector pack attached to the release. Signing needs the release key:
 #   NAV_COLLECTOR_SIGNING_KEY  base64 Ed25519 seed (keep secret)
 #   NAV_COLLECTOR_PUBLIC_KEY   its public half, compiled into nav
