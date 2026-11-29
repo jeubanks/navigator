@@ -45,7 +45,7 @@ defaults:
 #     port: 22
 #     user: admin
 #     credentials: keyring:<name>    # a reference, never the secret; over snmp the community / v3 auth password
-#     become_credentials: password   # sudo: password, keyring:<name>, env:<VAR> or ssh
+#     become_credentials: password   # sudo: password, keyring:<name> or ssh
 #     timeout: 30s                   # whole run per target; --timeout wins
 #     kubeconfig: ~/.kube/config
 #     context: prod
@@ -63,6 +63,12 @@ access:
       # and lldpctl). The container module also uses it for rootful Podman,
       # and for Docker when the login user is not in the docker group.
       sudo: true
+      # Host check thresholds (defaults shown).
+      # load_warn_per_cpu: 2.0       # 5-minute load per CPU
+      # mem_warn_pct: 10             # memory available
+      # mem_fail_pct: 5
+      # fs_warn_pct: 85              # filesystem space or inodes used
+      # fs_fail_pct: 95
       # Network check thresholds and probes (defaults shown). Set them here
       # for every Linux host, or on one target.
       # net_require_default_route: true   # warn when there is no IPv4 default route
@@ -142,6 +148,18 @@ access:
     user: nav-ro
     credentials: file:~/.ssh/navigator_ed25519
     discover: true                   # nav discover logs in to new RouterOS devices with it
+    # vars:
+    #   Check thresholds (defaults shown); the snmp module takes the same.
+    #   cpu_warn_pct: 80
+    #   cpu_fail_pct: 95
+    #   mem_warn_pct: 10             # free
+    #   mem_fail_pct: 5
+    #   storage_warn_pct: 10         # free
+    #   storage_fail_pct: 5
+    #   temp_warn_c: 70
+    #   temp_fail_c: 85
+    #   if_error_warn_pct: 0.1       # errors per packet
+    #   max_routes: 20000            # skip the route table above this many routes
 
   # RouterOS v7 over the REST API (HTTPS, www-ssl enabled on the switch),
   # for targets that say transport: api. RouterOS certificates are usually
@@ -164,9 +182,13 @@ access:
     credentials: keyring:sw-snmp
     discover: true                   # also the sweep's sysDescr probe community
     vars:
-      snmp_version: 2c
-      # snmp_timeout: 5s
+      snmp_version: 2c                 # 1, 2c or 3
+      # snmp_transport: udp          # udp or tcp
+      # snmp_timeout: 5s             # per request
       # snmp_retries: 2
+      # snmp_max_repetitions: 20     # GETBULK size, at most 100
+      # snmp_max_rows: 50000         # per table column
+      # max_routes: 20000            # skip the route table above this many routes
 
   # SNMPv3 authPriv (SHA-256 / AES) for the distribution switches, which
   # nav has a vendor module for: transport snmp sends them to the snmp
@@ -181,6 +203,8 @@ access:
       snmp_auth_protocol: sha256
       snmp_priv_protocol: aes
       snmp_priv_credentials: keyring:snmpv3-priv
+      # snmp_security_level: authPriv   # noAuthNoPriv, authNoPriv, authPriv (default from what is set)
+      # snmp_context: ""
 
   switches:
     match: {kind: switch}
