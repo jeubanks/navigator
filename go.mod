@@ -2,7 +2,7 @@ module github.com/jeubanks/navigator
 
 go 1.24.2
 
-toolchain go1.24.7
+toolchain go1.27.4
 
 require (
 	github.com/charmbracelet/bubbles v1.0.0
