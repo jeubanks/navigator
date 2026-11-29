@@ -405,7 +405,7 @@ collection on a LAN host.
 | `cpu`, `virtualization`, `selinux`, `time` (timezone, NTP sync) | `lscpu`, `systemd-detect-virt`, `getenforce`, `timedatectl show` |
 | `packages` (manager, count) | `rpm -qa --nodigest --nosignature` or `dpkg-query`, picked by OS family |
 | `services` (system state, running, failed, enabled) | `systemctl` |
-| `block_devices`, `filesystems` (space, inodes, mount options) | `lsblk -J -b`, `df -PT`, `df -Pi`, `/proc/mounts` |
+| `block_devices`, `filesystems` (space, inodes, mount options; local file systems only, so a hung NFS or SMB mount cannot hang nav) | `lsblk -J -b`, `df -PT -l`, `df -Pi -l`, `/proc/mounts` |
 | `users` (accounts in UID_MIN..UID_MAX plus root, admins in wheel/sudo, sessions) | `getent`, `/etc/login.defs`, `who` |
 | `network.interfaces` (kind, state, MTU, MAC, addresses, speed, counters) | `ip -j -d -s addr`, `/sys/class/net/*/speed` |
 | `network.bonds`, `vlans`, `bridges` | `ip -d` link info (mode, LACP rate, member MII state, VLAN id and parent), plus LACP state from `/proc/net/bonding` (member aggregated, partner system and key) |
