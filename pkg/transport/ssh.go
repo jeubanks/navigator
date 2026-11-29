@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -687,8 +686,9 @@ func (t *sshTransport) runOnce(ctx context.Context, cmd, stdin string) (Result, 
 	}
 	defer func() { _ = sess.Close() }()
 
-	var out, errb bytes.Buffer
-	sess.Stdout, sess.Stderr = &out, &errb
+	oc := newOutputCap(ctx)
+	out, errb := &oc.stdout, &oc.err
+	sess.Stdout, sess.Stderr = out, errb
 	if stdin != "" {
 		sess.Stdin = strings.NewReader(stdin)
 	}
@@ -702,6 +702,15 @@ func (t *sshTransport) runOnce(ctx context.Context, cmd, stdin string) (Result, 
 		_ = sess.Close()
 		<-done //nolint:errcheck // wait for Run to return; its error is the kill's
 		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, ctx.Err()
+	case <-oc.over:
+		_ = sess.Signal(ssh.SIGKILL)
+		_ = sess.Close()
+		<-done //nolint:errcheck // wait for Run to return; its error is the kill's
+		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, fmt.Errorf("%s: %w", t.name, oc.error())
+	}
+	if oc.exceeded() {
+		// Run finished just as the limit was passed: the output is cut.
+		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, fmt.Errorf("%s: %w", t.name, oc.error())
 	}
 
 	res := Result{Stdout: out.String(), Stderr: errb.String()}

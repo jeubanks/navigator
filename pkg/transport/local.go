@@ -13,11 +13,36 @@ type Local struct{}
 
 // Run implements Transport.
 func (Local) Run(ctx context.Context, cmd string) (Result, error) {
-	c := localCommand(ctx, cmd)
-	var out, errb bytes.Buffer
-	c.Stdout, c.Stderr = &out, &errb
+	return runLocal(ctx, cmd, nil)
+}
+
+// Close implements Transport.
+func (Local) Close() error { return nil }
+
+// runLocal runs cmd with stdin (none when nil), keeping at most
+// OutputLimit(ctx) bytes of each output stream.
+func runLocal(ctx context.Context, cmd string, stdin []byte) (Result, error) {
+	oc := newOutputCap(ctx)
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-oc.over:
+			cancel()
+		case <-cctx.Done():
+		}
+	}()
+	c := localCommand(cctx, cmd)
+	if stdin != nil {
+		c.Stdin = bytes.NewReader(stdin)
+	}
+	c.Stdout, c.Stderr = &oc.stdout, &oc.err
 	err := c.Run()
-	res := Result{Stdout: out.String(), Stderr: errb.String()}
+	res := Result{Stdout: oc.stdout.String(), Stderr: oc.err.String()}
+	if oc.exceeded() {
+		res.ExitCode = -1
+		return res, oc.error()
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		res.ExitCode = exitErr.ExitCode()
@@ -28,6 +53,3 @@ func (Local) Run(ctx context.Context, cmd string) (Result, error) {
 	}
 	return res, err
 }
-
-// Close implements Transport.
-func (Local) Close() error { return nil }

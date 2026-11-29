@@ -204,6 +204,7 @@ uname -sm; getconf LONG_BIT 2>/dev/null; cat /proc/sys/kernel/osrelease
 | `x86_64` | linux/amd64 | GOAMD64=v1, so it runs on any x86-64 CPU |
 | `aarch64`, `arm64` | linux/arm64 | Also used on Raspberry Pi OS 32-bit userland on a 64-bit kernel: a static binary needs only the kernel |
 | `armv7l`, `armv6l`, `armv8l`, `i686`, `riscv64`, `ppc64le`, `s390x` | none | Not built (out of scope): plain SSH only, with the reason |
+| `aarch64_be`, `armv8b` | none | Big-endian ARM: the arm64 build is little-endian only, so plain SSH with that reason |
 | anything else, or not Linux | none | Fall back to plain SSH and say why |
 
 The kernel must be 3.2 or newer for current Go. Older kernels (RHEL 6)
@@ -383,8 +384,8 @@ set -eu
 umask 077
 for d in "$NAV_DIR" "${XDG_RUNTIME_DIR:-}" /dev/shm "${TMPDIR:-/tmp}" /var/tmp "$HOME/.cache"; do
   [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
-  # remove our own leftovers older than an hour, then try this directory
-  find "$d" -maxdepth 1 -name 'nav-collector.*' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+  # remove our own leftover directories older than an hour, then try this one
+  find "$d" -mindepth 1 -maxdepth 1 -type d -name 'nav-collector.??????' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   w=$(mktemp -d "$d/nav-collector.XXXXXX") || continue
   printf '#!/bin/sh\nexit 0\n' > "$w/t" && chmod 700 "$w/t"
   if "$w/t" 2>/dev/null; then rm -f "$w/t"; break; fi
@@ -422,6 +423,9 @@ Notes:
   its first act (Linux keeps a running file's inode), so nothing is
   visible on disk even if the SSH session is killed a millisecond later.
   The `trap` and the hourly sweep cover the small window before exec.
+  The sweep removes only directories named exactly as mktemp makes them
+  (`nav-collector.` and six characters), never a file such as
+  `nav-collector.yaml`.
 - **fapolicyd / application allow-listing.** RHEL-family hosts with
   fapolicyd refuse to run untrusted files. The test exec fails, nav reports
   "exec denied by policy" and falls back. Customers who want the collector
@@ -725,15 +729,26 @@ DaemonSet; that would be an install.
    library, which keeps its review surface small.
 5. **Tampering on the target.** As the login user, files live in a `0700`
    directory owned by that user; any process able to swap them already runs
-   as that user. As root, root copies the file into a root-owned directory
-   and checks the hash before exec.
+   as that user. As root, root takes only the binary from the user's
+   directory: it copies it into a root-owned directory and checks its size
+   and hash before exec. The request is written by the root script itself,
+   never read from the user's directory. nav accepts the `dir=` the user's
+   script prints only when it is an absolute path of plain names ending in
+   mktemp's `nav-collector.XXXXXX`, and the root script checks that shape
+   again (and that it is a real directory, not a symlink) before it removes
+   anything.
 6. **EDR and audit.** Executing a fresh binary from `/run/user` or `/tmp`
    is what many intrusions look like, and EDR products may alert or kill
    it. That is a strong reason for opt-in. The binary has a stable name
    and published hashes so security teams can allow-list it, and the docs
    say so.
 7. **Untrusted output.** nav treats collector output as untrusted input:
-   size-capped, strictly decoded, and never evaluated. A compromised host
+   size-capped, strictly decoded, and never evaluated. The cap is on nav's
+   side too: nav keeps at most twice the collector's `max_output_mb` plus
+   1 MiB of the run's stdout (`transport.WithOutputLimit`) and stops the
+   command past it, so a hostile target cannot fill the engineer's memory.
+   Every other command over SSH or local is capped at 64 MiB of stdout
+   and 64 MiB of stderr (`transport.DefaultOutputLimit`). A compromised host
    can lie to nav, as it can to any read-only tool; checks report what the
    host said.
 8. **Downloads.** Only from the GitHub release of nav's own version, over
@@ -779,7 +794,11 @@ a Mac.
   (`/_ping`, `/version`, `/info`, `/containers/json`,
   `/containers/{id}/json`, `/networks`, `/images/json`). Otherwise the CLI:
   `version`, `info`, then `inspect` of every container, network and image
-  in one command each. Rootful Podman, and Docker when the user is not in
+  in one command each. A container, network or image removed between
+  the list and the inspect does not fail the read: when inspect exits
+  non-zero but its stdout is valid JSON and every stderr line says "no
+  such ..." (or Podman's "image not known" / "network not found"), nav
+  keeps the rest. Any other error still fails. Rootful Podman, and Docker when the user is not in
   the `docker` group, go through sudo when `vars.sudo` or
   `become_credentials` allow it. Both paths fill the same model.
 - **Never start anything.** If `docker.service` is not active, nav does
@@ -867,11 +886,13 @@ Changes from the design above, from what navdev showed:
   the one sketched above, wrapped in `sh -c` whatever the login shell. The
   SHA-256 is compared with `sha256sum < file | cut`, which works with GNU,
   BusyBox and macOS alike.
-- **Root path** as designed: upload as the user and print `dir=`, then one
-  `RunPrivileged` script copies into a root-owned directory (first of
-  `/run`, `/root`, `/var/tmp`, `/tmp` that allows exec), refuses to run
-  without `sha256sum`, checks the hash as root, runs, and removes both
-  directories. If sudo never ran, nav removes the upload as the user.
+- **Root path** as designed: upload only the binary as the user and print
+  `dir=` (nav refuses anything not shaped like mktemp's
+  `/.../nav-collector.XXXXXX`), then one `RunPrivileged` script re-checks
+  that shape, copies the binary into a root-owned directory (first of
+  `/run`, `/root`, `/var/tmp`, `/tmp` that allows exec), writes the
+  request from its own heredoc, refuses to run without `sha256sum`, checks
+  the size and hash as root, runs, and removes both directories. If sudo never ran, nav removes the upload as the user.
 - **Container module**: with `collector_push: true` it sends the PIDs of
   every running container (rootful and rootless) once per run and attaches
   `netns` and `cgroup` to each container's facts, plus `collector` facts
@@ -907,7 +928,7 @@ until a second module needs the collector.
 ## What C3 built
 
 - **Supported platforms: amd64 and arm64, both embedded.** Hosts on any
-  other CPU (32-bit ARM, 386, riscv64, ppc64le, s390x) are out of scope:
+  other CPU (32-bit ARM, big-endian ARM, 386, riscv64, ppc64le, s390x) are out of scope:
   nav reads them over plain SSH, and the collector reports that no build
   exists for that CPU. arm64 also covers 64-bit kernels with a 32-bit
   userland, since the collector is static.
