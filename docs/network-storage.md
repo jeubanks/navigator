@@ -1,7 +1,8 @@
 # NFS and SMB diagnostics
 
-Status: phase S1 (safe NFS client) is built; see [What S1 built](#what-s1-built).
-The rest is design.
+Status: phases S1 (safe NFS client) and S2 (NFS server) are built; see
+[What S1 built](#what-s1-built) and [What S2 built](#what-s2-built). The
+rest is design.
 
 Network file systems fail in ways that look like something else: an
 application hangs, a backup is slow, files show up owned by `nobody`, a
@@ -400,12 +401,48 @@ Left for later phases: `nfs.idmap` and `nfs.kerberos` (S2, with the
 server side), SMB (S3), NULL RPC and `rpcinfo` probes, the path MTU probe,
 and comparing counters with the last saved run.
 
+## What S2 built
+
+The server side joined the same `netfs` module, read alongside the client
+side (the nfsd thread pool is sampled while mountstats is).
+
+- **Reads:** `/etc/exports` and `/etc/exports.d/*.exports` (with quoted
+  paths, `-defaults` and continuation lines), `/var/lib/nfs/etab` (what
+  the kernel serves, with every option resolved, readable without root,
+  so `exportfs -v` is not needed), `/proc/net/rpc/nfsd` (thread count),
+  `/proc/fs/nfsd/pool_stats` twice, `systemctl show` for nfs-server,
+  nfs-mountd, rpcbind, gssproxy, firewalld and ufw, `getenforce` and the
+  `nfs_export_all_*` booleans, the idmapd Domain, the DNS domain, NTP sync
+  and whether `/etc/krb5.keytab` exists. With sudo: `/proc/fs/nfsd/versions`
+  and `firewall-cmd --list-all-zones` (or `ufw status`). Export paths are
+  looked at (exists, SELinux label, `df -l`) only when they are local:
+  a path under a network mount (a re-export) is never touched.
+- **Checks:** `nfs.server-running`, `nfs.exports` (no_root_squash or rw
+  to everyone or wider than `nfs_export_max_prefix`, insecure, async,
+  exporting `/`, paths that do not exist, re-exports), `nfs.exports-drift`,
+  `nfs.threads` (requests that found no idle thread: sockets enqueued
+  minus threads woken, over 10%), `nfs.versions`, `nfs.firewall`
+  (firewalld zones carrying clients that do not allow nfs, and NFSv3
+  without mountd and rpc-bind; container and VM bridge zones are left
+  out), `nfs.export-space`, `nfs.selinux`, and for client and server
+  `nfs.idmap` and `nfs.kerberos` (they apply only to `sec=krb5*`, because
+  with `sec=sys` the kernel sends numeric IDs).
+- **Found on navdev:** `nfs.firewall` warns that the public zone allows
+  `nfs` but not `mountd` and `rpc-bind`, so NFSv3 clients on the LAN could
+  not mount it, which is true of the setup as made. A second recording
+  with a deliberately bad export file (rw and no_root_squash to a /15,
+  insecure, async, a path removed after exporting, a path that never
+  existed, and an entry added without `exportfs -ra`) gives every
+  `nfs.exports` and `nfs.exports-drift` finding. etab keeps listing an
+  export whose path `exportfs` could not stat, which `nfs.exports`
+  reports as a missing path.
+
 ## Phased plan
 
 | Phase | Scope |
 |-------|-------|
 | **S1. Safe NFS client** (built) | fix the Linux module's `df` to skip network file systems; `pkg/netfs` model; mountinfo, mountstats (two samples), fstab and systemd units, kernel log, client services; `nfs.not-responding`, `nfs.retrans`, `nfs.latency`, `nfs.backlog`, `nfs.stale`, `nfs.mount-options`, `nfs.fstab`, `nfs.locking`, `nfs.server-reachable` (TCP) |
-| **S2. NFS server** | exports, etab, nfsd versions, threads and pool stats, services, firewall and SELinux; `nfs.server-running`, `nfs.exports`, `nfs.exports-drift`, `nfs.threads`, `nfs.versions`, `nfs.firewall`, `nfs.export-space`, `nfs.selinux`; `nfs.idmap`, `nfs.kerberos` |
+| **S2. NFS server** (built) | exports, etab, nfsd versions, threads and pool stats, services, firewall and SELinux; `nfs.server-running`, `nfs.exports`, `nfs.exports-drift`, `nfs.threads`, `nfs.versions`, `nfs.firewall`, `nfs.export-space`, `nfs.selinux`; `nfs.idmap`, `nfs.kerberos` |
 | **S3. SMB** | CIFS client mounts, DebugData and Stats, credentials files; Samba testparm, smbstatus, winbind and ADS; the `smb.*` and `samba.*` checks |
 | **S4. Across targets** | `netfs.export-match`, `share-match`, `version-match`, `idmap-match`, `clock`, `path-mtu` through the map, `server-load`; report wording that names the switch ports in the path |
 | **S5. Collector tasks** | `mountstats` per container and service mount namespace, in-process sampling, NULL RPC, opt-in stat probes on their own threads; container volumes and (with the Kubernetes phase) PVs |

@@ -93,7 +93,7 @@ var macRE = regexp.MustCompile(`(?i)\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b`)
 // TestRecordFixtures records a host into testdata/<name>.json. Skipped unless
 // NAV_RECORD_TARGET (user@host) and NAV_RECORD_NAME are set:
 //
-//	NAV_RECORD_TARGET=john@10.0.10.87 NAV_RECORD_NAME=navdev go test -run TestRecordFixtures ./modules/netfs
+//	NAV_RECORD_TARGET=john@10.0.10.87 NAV_RECORD_NAME=navdev NAV_RECORD_SUDO=1 go test -run TestRecordFixtures ./modules/netfs
 func TestRecordFixtures(t *testing.T) {
 	target, name := os.Getenv("NAV_RECORD_TARGET"), os.Getenv("NAV_RECORD_NAME")
 	if target == "" || name == "" {
@@ -102,7 +102,8 @@ func TestRecordFixtures(t *testing.T) {
 	user, addr, _ := strings.Cut(target, "@")
 	pool := transport.NewSSH(transport.SSHOptions{})
 	defer func() { _ = pool.Close() }()
-	tg := inventory.Target{Name: addr, Kind: inventory.KindHost, Platform: "linux", Transport: "ssh", Address: addr, User: user}
+	tg := inventory.Target{Name: addr, Kind: inventory.KindHost, Platform: "linux", Transport: "ssh", Address: addr, User: user,
+		Vars: map[string]any{"sudo": os.Getenv("NAV_RECORD_SUDO") != ""}}
 	tr, err := pool.Dial(context.Background(), tg)
 	if err != nil {
 		t.Fatal(err)

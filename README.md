@@ -81,7 +81,10 @@ hung hard mount would block any tool that does): servers not responding
 from the kernel log, retransmissions, latency and transport backlog from
 two readings of `/proc/self/mountstats`, stale file handles, risky mount
 options, mounts missing from or left out of fstab, NFSv3 locking helpers,
-and a TCP connect to each server. See
+and a TCP connect to each server; on NFS servers, exports open too
+widely, exports that drifted from `/etc/exports`, nfsd thread starvation,
+enabled versions, firewalld and ufw rules, export space, SELinux, and the
+Kerberos and ID-mapping setup. See
 [docs/network-storage.md](docs/network-storage.md).
 Kubernetes is a registered stub. Apply and reports come later.
 
@@ -263,6 +266,8 @@ prompts for the sudo password of every selected SSH target.
 `make build` builds the collector for linux amd64, arm64 and arm first and
 embeds it; a plain `go build ./cmd/nav` has no collector (set
 `NAV_COLLECTOR_DIR` to a directory of `nav-collector-linux-<arch>` builds).
+`make ci` is the gate before anything lands on `develop`: the tests, then
+golangci-lint as Linux, macOS and Windows.
 
 ```sh
 make test     # unit tests

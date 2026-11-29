@@ -91,7 +91,7 @@ const (
 	minOpsInSample     = 10
 )
 
-type unit struct{ load, active string }
+type unit struct{ load, active, file string }
 
 // host is what was read from one target.
 type host struct {
@@ -103,6 +103,9 @@ type host struct {
 	units       map[string]unit
 	reach       map[string]reachResult // "addr:port"
 	unavailable map[string]string
+	server      *server
+	fsWarn      float64
+	fsFail      float64
 }
 
 type reachResult struct {
@@ -164,12 +167,26 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	if err != nil {
 		return nil, err
 	}
+	h.fsWarn = floatVar(vars, "fs_warn_pct", 85)
+	h.fsFail = floatVar(vars, "fs_fail_pct", 95)
 	ignore := stringsVar(vars, "netfs_ignore_mounts")
+	var network []string
 	for _, m := range netfs.ParseMountinfo(mi) {
+		network = append(network, m.MountPoint)
 		if netfs.IsNFS(m.Type) && !matchAny(ignore, m.MountPoint) {
 			h.mounts = append(h.mounts, m)
 		}
 	}
+	h.sampleSecs = intVar(vars, "netfs_sample_s", defaultSampleS)
+	if !checks || h.sampleSecs < 0 {
+		h.sampleSecs = 0
+	}
+	h.sampleSecs = min(h.sampleSecs, 30)
+	// The server side samples its thread pool while the client side
+	// samples mountstats.
+	serverDone := make(chan *server, 1)
+	go func() { serverDone <- gatherServer(ctx, x, h.sampleSecs, network) }()
+	defer func() { h.server = <-serverDone }()
 	if fs, err := x.out(ctx, CmdFstab); err == nil {
 		for _, e := range netfs.ParseFstab(fs) {
 			if netfs.IsNFS(e.Type) && !matchAny(ignore, e.File) {
@@ -191,11 +208,6 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	}
 
 	// Counters: one reading for facts, two for checks.
-	h.sampleSecs = intVar(vars, "netfs_sample_s", defaultSampleS)
-	if !checks || h.sampleSecs < 0 {
-		h.sampleSecs = 0
-	}
-	h.sampleSecs = min(h.sampleSecs, 30)
 	if len(h.mounts) > 0 {
 		cmd := CmdMountstats
 		if h.sampleSecs > 0 {
@@ -319,6 +331,8 @@ func parseUnits(s string) map[string]unit {
 			u.load = v
 		case "ActiveState":
 			u.active = v
+		case "UnitFileState":
+			u.file = v
 		}
 	}
 	flush()
@@ -355,6 +369,24 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 		}
 		data["kernel_events"] = toAny(ev)
 	}
+	if s := h.server; s != nil && s.present {
+		srv := map[string]any{
+			"state":    s.units["nfs-server.service"].active,
+			"exports":  toAny(s.served),
+			"threads":  s.threads,
+			"firewall": s.firewall,
+		}
+		if len(s.configured) > 0 {
+			srv["configured"] = toAny(s.configured)
+		}
+		if s.versions != nil {
+			srv["versions"] = s.versions
+		}
+		if len(s.notRead) > 0 {
+			srv["unavailable"] = toAny(s.notRead)
+		}
+		data["nfs_server"] = srv
+	}
 	if len(h.unavailable) > 0 {
 		data["unavailable"] = toAny(h.unavailable)
 	}
@@ -372,10 +404,25 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	if err != nil {
 		return nil, err
 	}
-	if len(h.mounts) == 0 && len(h.fstab) == 0 {
-		return []module.CheckResult{skip("nfs.mounts", "no NFS mounts")}, nil
-	}
 	vars := env.Target.Vars
+	client := len(h.mounts) > 0 || len(h.fstab) > 0
+	srv := h.server != nil && h.server.present
+	if !client && !srv {
+		return []module.CheckResult{skip("nfs.mounts", "no NFS mounts or exports")}, nil
+	}
+	var out []module.CheckResult
+	if client {
+		out = append(out, h.clientChecks(vars)...)
+	}
+	if srv {
+		out = append(out, h.server.checks(intVar(vars, "nfs_export_max_prefix", defaultExportPrefix), h)...)
+	}
+	return append(out, h.checkIdmap(), h.checkKerberos()), nil
+}
+
+const defaultExportPrefix = 24
+
+func (h *host) clientChecks(vars map[string]any) []module.CheckResult {
 	return []module.CheckResult{
 		h.checkMounts(),
 		h.checkNotResponding(),
@@ -387,7 +434,7 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		h.checkFstab(),
 		h.checkLocking(),
 		h.checkReachable(),
-	}, nil
+	}
 }
 
 type verdict struct {

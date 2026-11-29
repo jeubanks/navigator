@@ -51,7 +51,7 @@ func TestNavdevHealthy(t *testing.T) {
 		"nfs.mount-options": module.StatusPass, "nfs.fstab": module.StatusWarn, "nfs.locking": module.StatusPass,
 		"nfs.server-reachable": module.StatusPass,
 	})
-	if len(got) != 10 {
+	if len(got) != 12 {
 		t.Errorf("%d checks", len(got))
 	}
 	if !strings.Contains(got["nfs.fstab"].Message, "/mnt/nfs-navtest") {

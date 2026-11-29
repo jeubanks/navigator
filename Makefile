@@ -8,7 +8,7 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Commit=$(COMMIT) \
 	-X $(PKG)/internal/version.Date=$(DATE)
 
-.PHONY: all build collectors test race cover lint fmt tidy run clean help
+.PHONY: all ci build collectors test race cover lint fmt tidy run clean help
 
 all: lint test build ## Lint, test and build
 
@@ -30,6 +30,10 @@ cover: ## Run tests with coverage report
 
 lint: ## Run golangci-lint
 	golangci-lint run ./...
+
+ci: ## Local gate before anything lands on develop: tests, then lint as Linux, macOS and Windows
+	go test ./...
+	for os in linux darwin windows; do echo "lint GOOS=$$os"; GOOS=$$os golangci-lint run ./... || exit 1; done
 
 fmt: ## Format code
 	gofmt -s -w .

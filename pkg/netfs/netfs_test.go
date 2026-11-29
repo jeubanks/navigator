@@ -97,3 +97,49 @@ func TestFstab(t *testing.T) {
 		t.Error("nofail missing")
 	}
 }
+
+func TestExports(t *testing.T) {
+	conf := ParseExports(`# comment
+"/srv/my data" -sync 10.0.0.0/24(rw) *.lab(ro,async)
+/pub
+/a \
+  host1(rw,no_root_squash)
+`)
+	if len(conf) != 4 {
+		t.Fatalf("exports = %+v", conf)
+	}
+	if conf[0].Path != "/srv/my data" || !conf[0].Has("sync") || !conf[0].Has("rw") || conf[1].Client != "*.lab" || !conf[1].Has("async") {
+		t.Errorf("first line = %+v %+v", conf[0], conf[1])
+	}
+	if !conf[2].World() || conf[3].Client != "host1" || !conf[3].Has("no_root_squash") {
+		t.Errorf("rest = %+v %+v", conf[2], conf[3])
+	}
+	etab := ParseEtab("/srv/nfs/navtest\t127.0.0.1(rw,sync,root_squash)\n/srv/nfs/navtest\t10.0.10.0/24(rw,sync)\n")
+	if len(etab) != 2 || etab[1].Client != "10.0.10.0/24" {
+		t.Errorf("etab = %+v", etab)
+	}
+	if p, ok := etab[1].Prefix(); !ok || p.Bits() != 24 {
+		t.Errorf("prefix = %v", p)
+	}
+	if d := Diff(conf, etab); len(d) != 4 {
+		t.Errorf("diff = %v", d)
+	}
+	m := Export{Client: "10.0.0.0/255.255.0.0"}
+	if p, ok := m.Prefix(); !ok || p.Bits() != 16 {
+		t.Errorf("mask = %v", p)
+	}
+}
+
+func TestServerCounters(t *testing.T) {
+	v := ParseVersions("-2 +3 +4 +4.1 +4.2\n")
+	if v["2"] || !v["3"] || !v["4.2"] {
+		t.Errorf("versions = %v", v)
+	}
+	p, ok := ParsePoolStats("# pool packets-arrived sockets-enqueued threads-woken threads-timedout\n0 80 170 167 0\n1 10 20 10 0\n")
+	if !ok || p.Packets != 90 || p.Waited() != 13 {
+		t.Errorf("pool = %+v", p)
+	}
+	if n := NfsdThreads("rc 0 0 657\nth 16 0 0.000\n"); n != 16 {
+		t.Errorf("threads = %d", n)
+	}
+}
