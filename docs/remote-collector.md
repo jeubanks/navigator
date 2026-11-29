@@ -1009,12 +1009,36 @@ plan/apply phase's audit trail.
   this was fixed (2026-11-29) a root collector read no container
   namespaces; a test on navdev now checks that prepared handles work
   under Landlock and a late open is refused.
-  What Landlock does not cover, even at full strength: connecting to
-  pathname unix sockets (`/var/run/docker.sock`, D-Bus, systemd), UDP,
-  raw and netlink sockets, signals, `ptrace`, `mount` and `execve`. A root
-  collector that was hijacked could still use those, so "no writes" means
-  no writes through the file system. A seccomp allow-list is the
-  follow-up that would close them.
+  What Landlock does not cover, even at full strength (connecting to
+  pathname unix sockets such as `/var/run/docker.sock`, D-Bus or systemd,
+  UDP, raw and netlink sockets, signals, `ptrace`, `mount`, `execve`), a
+  second layer does (`agent.Restrict`, right after Lockdown, on every
+  thread):
+  - **Capabilities.** A root collector keeps only `CAP_SYS_ADMIN` (to
+    join network namespaces) and `CAP_DAC_OVERRIDE`/`CAP_DAC_READ_SEARCH`
+    (to read other users' `/proc/<pid>/mountstats` and such). Without
+    `CAP_NET_ADMIN`, netlink messages and ioctls cannot change routes,
+    links or addresses, so netlink dumps stay read-only.
+  - **A seccomp filter** (classic BPF, `SECCOMP_FILTER_FLAG_TSYNC`).
+    `socket` only for `AF_NETLINK` and no `socketpair`, so no unix, UDP,
+    TCP or raw sockets at all; `kill` and `tgkill` only to itself; `setns`
+    only into network namespaces; `clone` without namespace flags and
+    `clone3` answered with ENOSYS; and no `ptrace`, `process_vm_*`,
+    `pidfd_*`, `execve`, `mount` and the new mount API, `chroot`,
+    `pivot_root`, `unshare`, `open_by_handle_at`, `bpf`,
+    `perf_event_open`, modules, `kexec`, `reboot`, clock and hostname
+    changes, keyrings, `userfaultfd`, `io_uring`, setuid/setgid/capset,
+    or (amd64) `iopl`, `ioperm` and x32 syscalls. A syscall from another
+    architecture kills the process. It is a deny-list on purpose: an
+    allow-list would have to track every syscall each Go release's
+    runtime makes, and one missed would kill the collector on some host.
+  The response's sandbox text lists all three layers and any gap;
+  `*.collector-sandbox` warns when Landlock or the seccomp filter is
+  missing, and `collector_sandbox: full` refuses to run without both
+  (and Landlock's TCP rules). A test on navdev runs the whole sandbox
+  in a child, as the login user and as root, and checks every refusal
+  above and that netlink, new threads, its own signals and a prepared
+  network namespace still work.
 - **Container files are read inside the container's root.** The one file
   read through `/proc/<pid>/root` (`etc/resolv.conf`) is opened with
   `openat2(RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS)`, non-blocking, and

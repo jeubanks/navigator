@@ -408,11 +408,11 @@ log files over `container_log_max_mb` (1024). Set `log-opts` `max-size`
 and `max-file` in `daemon.json`.
 
 ### container.collector-sandbox
-Shown when the collector ran. **Warns** when it ran with no kernel
-sandbox (no Landlock on the host, or an old collector that did not say);
-**passes** otherwise, naming what Landlock enforced and any gap (TCP is
-restricted only from Linux 6.7). Set `collector_sandbox: files` or `full`
-to make the collector refuse to run instead.
+Shown when the collector ran. **Warns** when it ran without Landlock
+(not on the host, or an old collector that did not say) or without its
+seccomp filter; **passes** otherwise, naming what was enforced and any
+gap (TCP is restricted only from Linux 6.7). Set `collector_sandbox:
+files` or `full` to make the collector refuse to run instead.
 
 ## NFS and SMB
 

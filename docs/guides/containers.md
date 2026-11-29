@@ -131,8 +131,14 @@ What happens on the host:
   any file and, on Linux 6.7 and later, from opening any TCP connection.
   Older kernels (RHEL 9, Ubuntu 22.04, Debian 12) give the file rules
   only; a kernel without Landlock gives none, and the
-  `*.collector-sandbox` checks warn. Set `collector_sandbox: files` (or
-  `full`, for TCP too) to make the collector refuse to run without them.
+  `*.collector-sandbox` checks warn.
+- A seccomp filter and a smaller capability set cover what Landlock
+  cannot: the collector opens no socket but netlink (so not the Docker
+  socket), runs no program, mounts nothing, does not trace or signal
+  other processes, and as root keeps only the capabilities it needs to
+  enter network namespaces and read `/proc`. Set `collector_sandbox:
+  files` to refuse to run without Landlock's file rules, or `full` to
+  also require its TCP rules and the seccomp filter.
 - It runs as root through sudo when you allow sudo
   (`collector_run_as: auto`, the default), else as the login user and
   reads what that user can.
