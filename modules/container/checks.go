@@ -20,6 +20,7 @@ import (
 // on them.
 const (
 	CmdRoutes = "ip -j -4 route show table main"
+	CmdLinks  = "ip -j link show"
 )
 
 // CmdDf returns the df command for a runtime's data root.
@@ -69,6 +70,8 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		h.checkImageAge(intVar(vars, "container_image_max_age_days", defaultImageMaxAgeDays)),
 		h.checkLimits(boolVar(vars, "container_require_memory_limit", false), floatVar(vars, "container_cpu_overcommit", defaultCPUOvercommit)),
 		h.checkSubnets(ctx, x),
+		h.checkMTU(ctx, x),
+		h.checkDNS(),
 		h.checkForwarding(),
 		h.checkDisk(ctx, x, floatVar(vars, "fs_warn_pct", defaultFSWarnPct), floatVar(vars, "fs_fail_pct", defaultFSFailPct)),
 		h.checkLogs(ctx, x, intVar(vars, "container_log_max_mb", defaultLogMaxMB)),
@@ -201,6 +204,16 @@ func (h *host) checkOOM() module.CheckResult {
 				limit = "limit " + bytesHuman(c.Limits.MemoryBytes)
 			}
 			v.add(module.StatusFail, "%s was killed for running out of memory (%s)", name, limit)
+		}
+		cg := c.Cgroup
+		if cg == nil || cg.Error != "" || !c.Running() {
+			return
+		}
+		switch {
+		case cg.OOMKill > 0:
+			v.add(module.StatusWarn, "%s: the kernel killed %d of its processes for memory since it started (it kept running)", name, cg.OOMKill)
+		case cg.MemoryMax > 0 && float64(cg.MemoryCurrent) >= 0.9*float64(cg.MemoryMax):
+			v.add(module.StatusWarn, "%s uses %s of its %s memory limit", name, bytesHuman(cg.MemoryCurrent), bytesHuman(cg.MemoryMax))
 		}
 	})
 	return v.result("container.oom", "no container was OOM-killed")
@@ -476,6 +489,135 @@ func (h *host) checkForwarding() module.CheckResult {
 		return skip("container.forwarding", "no rootful runtime reported its forwarding state")
 	}
 	return v.result("container.forwarding", "IPv4 forwarding is on for rootful runtimes")
+}
+
+// --- MTU and DNS ---
+
+type link struct {
+	Name   string `json:"ifname"`
+	MTU    int    `json:"mtu"`
+	Master string `json:"master"`
+}
+
+// userNet reports network modes whose traffic leaves through a userspace
+// proxy (pasta, slirp4netns) or the host's own stack, not a bridge: their
+// interface MTU says nothing about the wire.
+func userNet(mode string) bool {
+	return mode == "host" || mode == "none" || mode == "pasta" || mode == "slirp4netns" ||
+		strings.HasPrefix(mode, "container:") || strings.HasPrefix(mode, "ns:")
+}
+
+func (h *host) checkMTU(ctx context.Context, x exec) module.CheckResult {
+	v := newVerdict()
+	mtus := map[string]int{}
+	uplink := ""
+	if ns := h.hostNetns; ns != nil {
+		for _, i := range ns.Interfaces {
+			mtus[i.Name] = i.MTU
+		}
+		for _, r := range ns.Routes {
+			if r.Dst == "default" && uplink == "" {
+				uplink = r.Dev
+			}
+		}
+	} else {
+		out, err := x.run(ctx, CmdLinks, false)
+		var links []link
+		if err == nil && json.Unmarshal([]byte(out), &links) == nil {
+			for _, l := range links {
+				mtus[l.Name] = l.MTU
+			}
+		}
+		if out, err := x.run(ctx, CmdRoutes, false); err == nil {
+			var routes []route
+			if json.Unmarshal([]byte(out), &routes) == nil {
+				for _, r := range routes {
+					if r.Dst == "default" && uplink == "" {
+						uplink = r.Dev
+					}
+				}
+			}
+		}
+	}
+	up := mtus[uplink]
+	if up == 0 {
+		return skip("container.mtu", "the host's default route interface was not found")
+	}
+	for _, s := range h.snaps {
+		if !rootful(s.Runtime) {
+			continue
+		}
+		for _, n := range s.Networks {
+			mtu := n.MTU
+			if m, ok := mtus[n.Bridge]; ok && n.Bridge != "" {
+				mtu = m
+			}
+			if n.Driver == "bridge" && mtu > up {
+				v.add(module.StatusWarn, "%s network %s (%s) has MTU %d, above the uplink %s's %d", s.Runtime.ID, n.Name, n.Bridge, mtu, uplink, up)
+			}
+		}
+	}
+	read := 0
+	h.each(func(s *container.Snapshot, c *container.Container, name string) {
+		if !c.Running() || userNet(c.NetworkMode) || c.Netns == nil || c.Netns.Error != "" {
+			return
+		}
+		read++
+		for _, i := range c.Netns.Interfaces {
+			if i.Name == "lo" || !i.Up {
+				continue
+			}
+			if i.MTU > up {
+				v.add(module.StatusFail, "%s %s has MTU %d, above the uplink %s's %d: large packets to other hosts are dropped unless path MTU discovery works end to end", name, i.Name, i.MTU, uplink, up)
+			}
+		}
+	})
+	r := v.result("container.mtu", fmt.Sprintf("container networks fit the uplink %s's MTU %d", uplink, up))
+	if read > 0 && r.Status == module.StatusPass {
+		r.Message += " (" + plural(read, "container") + " read)"
+	} else if read == 0 && r.Status == module.StatusPass {
+		r.Message += "; container interfaces not read (" + h.collectorReason() + ")"
+	}
+	return r
+}
+
+func (h *host) collectorReason() string {
+	switch {
+	case h.collector.Ran:
+		return "the collector could not enter their namespaces"
+	case h.collector.Error != "":
+		return "collector: " + h.collector.Error
+	case h.collector.Reason != "":
+		return h.collector.Reason
+	}
+	return "collector not run"
+}
+
+func (h *host) checkDNS() module.CheckResult {
+	v := newVerdict()
+	read := 0
+	h.each(func(_ *container.Snapshot, c *container.Container, name string) {
+		if !c.Running() || c.NetworkMode == "host" || c.NetworkMode == "none" || c.Netns == nil || c.Netns.DNS == nil {
+			return
+		}
+		read++
+		ns := c.Netns.DNS.Nameservers
+		if len(ns) == 0 {
+			v.add(module.StatusFail, "%s has no nameserver in its resolv.conf", name)
+			return
+		}
+		for _, s := range ns {
+			a, err := netip.ParseAddr(s)
+			// Docker's embedded resolver on user networks is 127.0.0.11.
+			if err == nil && a.IsLoopback() && s != "127.0.0.11" {
+				v.add(module.StatusFail, "%s uses nameserver %s, a loopback address inside the container where no resolver listens (copied from the host's stub resolver?)", name, s)
+			}
+		}
+	})
+	if read == 0 {
+		return skip("container.dns", "container resolv.conf not read ("+h.collectorReason()+")")
+	}
+	return v.result("container.dns", fmt.Sprintf("%d containers have usable nameservers", read))
 }
 
 // --- disk and logs ---

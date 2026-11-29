@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jeubanks/navigator/pkg/collector/protocol"
 	"github.com/jeubanks/navigator/pkg/container"
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
@@ -166,6 +167,10 @@ type host struct {
 	down        map[string]string
 	unavailable map[string]string
 	ignore      []string
+	// collector says whether and how the collector ran; hostNetns is the
+	// host's own namespace as it read it.
+	collector collectorRun
+	hostNetns *protocol.Netns
 }
 
 // exec runs commands, as root through sudo when asked and allowed.
@@ -304,6 +309,9 @@ func gather(ctx context.Context, env *module.Env) (*host, exec, error) {
 		}
 		h.add(s, partial)
 	}
+	if len(h.snaps) > 0 {
+		h.runCollector(ctx, env, x)
+	}
 	return h, x, nil
 }
 
@@ -370,6 +378,9 @@ func (h *host) facts() map[string]any {
 		runtimes[id] = map[string]any{"id": id, "down": true, "error": why}
 	}
 	data := map[string]any{"runtimes": runtimes, "containers": containers}
+	if len(h.snaps) > 0 {
+		data["collector"] = toMap(h.collector)
+	}
 	if len(networks) > 0 {
 		data["networks"] = networks
 	}

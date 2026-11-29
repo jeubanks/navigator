@@ -1,7 +1,9 @@
 # Container analysis and the remote collector
 
-Status: phase C1 (containers without push) is built; see
-[What C1 built](#what-c1-built). The collector (C2 onwards) is design only.
+Status: phases C1 (containers without push) and C2 (the collector) are
+built; see [What C1 built](#what-c1-built) and
+[What C2 built](#what-c2-built). Packaging and signed packs (C3) onwards
+are design only.
 
 Navigator stays agentless. SSH plus the commands a stock Linux host ships
 remains the default way to read a host, and nothing is ever installed on a
@@ -839,6 +841,67 @@ Changes from the design above, from what navdev showed:
   backend with `net.ipv4.ip_forward` off (the daemon refuses to start; on
   hosts where it does start, `container.forwarding`).
 
+## What C2 built
+
+- **`cmd/nav-collector`** with `pkg/collector/agent`: standard library only,
+  no `net` package at all. 2.8 MB stripped, 1.10 to 1.24 MB gzipped for
+  amd64, arm64 and arm (GOARM=6). Tasks: `netns` (links with kind, MTU,
+  state, master and peer index; addresses; IPv4 main-table routes;
+  `resolv.conf` through `/proc/<pid>/root`), entered with `setns` on a
+  locked OS thread that is thrown away afterwards, PID 0 being the host's
+  own namespace; and `cgroup` (cgroup v2 `memory.current`, `memory.max`,
+  `memory.peak`, `memory.events` oom and oom_kill, memory PSI avg10,
+  `pids.current`). It deletes its own file on start (only when it runs
+  from a `nav-collector.*` directory), sets `PR_SET_PDEATHSIG`,
+  `GOMAXPROCS`, a soft `GOMEMLIMIT` and an RSS watchdog, stops at the
+  request's deadline with `truncated`, and drops data to fit the output cap.
+- **`pkg/collector`**: `CmdPlatform` (uname plus which of gzip, sha256sum,
+  timeout and ionice exist), arch mapping, builds from `NAV_COLLECTOR_DIR`
+  or embedded (`make build`: `pkg/collector/builds/gen.go` writes gzipped
+  builds and a manifest nav checks on every push; the `embedcollector` tag
+  embeds them; an embedded build must carry nav's own version). `Run`
+  streams the gzipped build on stdin (`transport.Inputter`) with the
+  request in a heredoc, so only the binary crosses stdin. The script is
+  the one sketched above, wrapped in `sh -c` whatever the login shell. The
+  SHA-256 is compared with `sha256sum < file | cut`, which works with GNU,
+  BusyBox and macOS alike.
+- **Root path** as designed: upload as the user and print `dir=`, then one
+  `RunPrivileged` script copies into a root-owned directory (first of
+  `/run`, `/root`, `/var/tmp`, `/tmp` that allows exec), refuses to run
+  without `sha256sum`, checks the hash as root, runs, and removes both
+  directories. If sudo never ran, nav removes the upload as the user.
+- **Container module**: with `collector_push: true` it sends the PIDs of
+  every running container (rootful and rootless) once per run and attaches
+  `netns` and `cgroup` to each container's facts, plus `collector` facts
+  (ran, as_root, arch, source, sha256, duration, euid). New checks:
+  `container.mtu` (bridge and network MTU above the uplink's without the
+  collector; each container interface above the uplink with it, leaving
+  out host, pasta and slirp4netns networking, where the interface MTU says
+  nothing about the wire: rootless pasta reports 65520), `container.dns`
+  (no nameserver, or a loopback nameserver other than Docker's embedded
+  127.0.0.11), and `container.oom` from cgroup `oom_kill` and memory near
+  its limit.
+- **Policy**: `collector_push` (default false), `collector_run_as` (`auto`
+  is root when sudo is allowed), `collector_dir`, `collector_timeout`,
+  `collector_max_memory_mb`, `collector_cpus`, `collector_nice`, on a
+  target or an access profile. `policy.collector_push: deny` in a
+  project's `project.yaml` sets `collector_policy: deny` on every target
+  after the inventory loads, which no inventory setting overrides.
+- **Verified on navdev** from the Mac: user and root runs; `container.mtu`
+  and `container.dns` reading two namespaces; the user run reporting
+  `setns: operation not permitted (needs root)` for containers while
+  cgroups still read; nothing left in `/run/user/1000`, `/dev/shm`, `/tmp`,
+  `/var/tmp`, `/run` or `/root`, and no process afterwards. A push and run
+  takes 0.5 s as the user and 1.5 s as root on the LAN. nav grew from
+  14.8 MB to 18.7 MB with three builds embedded.
+
+Moved to C3: Ed25519-signed packs and the `nav collector` commands,
+goreleaser builds for the other four platforms, qemu-user smoke tests, and
+recording pushes in the audit log (today the module logs each run at info
+level and records it in facts). `collector.cgroup` (`systemd-run --scope`)
+and a collector session shared by several modules (`Env.Collector`) wait
+until a second module needs the collector.
+
 ## Phased implementation plan
 
 Each phase ends merged to `develop` with tests, docs and the inventory
@@ -847,7 +910,7 @@ examples updated, and is usable on its own.
 | Phase | Scope | Done when |
 |-------|-------|-----------|
 | **C1. Containers without push** (built) | `pkg/container` model; SSH unix-socket forwarding in `transport.SSH`; GET-only Docker and Podman API client; CLI fallbacks (`docker`/`podman inspect`, `crictl -o json`); `modules/container` Collect; checks that need no namespace data: state, restart-loop, health, exposure (with firewall facts), image-age, limits, subnets, disk, logs, and oom from `OOMKilled`; env redaction; `containers:` options in examples and navigator.yaml | `nav collect` and `nav check` show containers on navdev with Podman (rootless and rootful) from a Mac, over socket and over CLI |
-| **C2. Collector and push** | `cmd/nav-collector`, `pkg/collector` protocol and Session, `pkg/collector/agent` tasks (`runtime.inventory`, `netns.scan`, `cgroup.stats`), upload script with directory search, noexec detection, self-delete, sweep, limits, deadline, the root path through `RunPrivileged`; `Env.Collector`; embedded builds through `make build` and the `embedcollector` tag; `collector:` options and the project `policy:`; push logging; container.mtu, container.dns, oom from cgroups | `nav check` on navdev pushes, runs as user and as root, leaves nothing behind (checked by listing the candidate directories), and falls back cleanly with push denied or `/run/user` noexec |
+| **C2. Collector and push** (built) | `cmd/nav-collector`, `pkg/collector` protocol and Session, `pkg/collector/agent` tasks (`runtime.inventory`, `netns.scan`, `cgroup.stats`), upload script with directory search, noexec detection, self-delete, sweep, limits, deadline, the root path through `RunPrivileged`; `Env.Collector`; embedded builds through `make build` and the `embedcollector` tag; `collector:` options and the project `policy:`; push logging; container.mtu, container.dns, oom from cgroups | `nav check` on navdev pushes, runs as user and as root, leaves nothing behind (checked by listing the candidate directories), and falls back cleanly with push denied or `/run/user` noexec |
 | **C3. Packaging and integrity** | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
 | **C4. Network depth and the map** | containers as map devices behind host bridges (veth peers), `topology.container-mtu-mismatch` against the switch port, subnet overlap against the site map, container.forwarding with iptables via sudo | `nav map` on the lab shows navdev's containers and the MTU check carries through to switch1's port (read-only) |
 | **C5. Extensions** | CVE hook (image digests and SBOM export for an external scanner), minimal CRI client in the collector, Landlock and seccomp hardening, Kubernetes node integration once the Kubernetes phase starts | as each lands |

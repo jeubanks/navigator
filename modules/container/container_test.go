@@ -45,6 +45,8 @@ func TestCheckNavdevSockets(t *testing.T) {
 		"container.image-age":    module.StatusWarn,
 		"container.limits":       module.StatusPass,
 		"container.subnets":      module.StatusPass,
+		"container.mtu":          module.StatusPass,
+		"container.dns":          module.StatusSkip,
 		"container.forwarding":   module.StatusPass,
 		"container.disk":         module.StatusPass,
 		"container.logs":         module.StatusWarn,

@@ -7,7 +7,11 @@
 // a fixed list of paths and refuses anything else before sending.
 package container
 
-import "time"
+import (
+	"time"
+
+	"github.com/jeubanks/navigator/pkg/collector/protocol"
+)
 
 // Runtime IDs. A host can run several at once; rootless Podman is per user.
 const (
@@ -82,6 +86,12 @@ type Container struct {
 	// Env holds variable names; values only when not redacted.
 	Env    []string          `json:"env,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// PID is the container's main process on the host, 0 when stopped.
+	PID int `json:"pid,omitempty"`
+	// Netns and Cgroup come from the collector, when it ran.
+	Netns  *protocol.Netns  `json:"netns,omitempty"`
+	Cgroup *protocol.Cgroup `json:"cgroup,omitempty"`
 }
 
 // Running reports whether the container's processes are up.

@@ -88,6 +88,16 @@ access:
       # container_require_memory_limit: false   # warn on running containers with no memory limit
       # container_cpu_overcommit: 2.0   # warn when CPU limits add up to more than this × host CPUs
       # container_log_max_mb: 1024   # warn on larger log files; 0 off
+      # Remote collector (docs/remote-collector.md): nav copies a small Linux
+      # binary to the host, runs it once and it deletes itself. Off by default;
+      # a project can forbid it with policy.collector_push: deny in project.yaml.
+      # collector_push: false        # true: read container namespaces (MTU, routes, DNS) and cgroups
+      # collector_run_as: auto       # auto (root when sudo is allowed), user or root
+      # collector_dir: ""            # one directory to use on the host instead of the search list
+      # collector_timeout: 60s       # wall time on the host, kept under the target timeout
+      # collector_max_memory_mb: 256 # hard memory limit; a quarter of it is the soft limit
+      # collector_cpus: 1            # GOMAXPROCS
+      # collector_nice: 19
 
   # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
   # SSH password login for a user once that user has a key, unless

@@ -54,6 +54,8 @@ modules/mikrotik/     MikroTik RouterOS switches
 modules/snmp/         any switch or router over SNMP v1/v2c/v3 (standard MIBs)
 modules/container/    Docker and Podman containers on Linux hosts
 pkg/container/        vendor-neutral container model, GET-only engine API client, CLI readers
+pkg/collector/        push-and-run of nav-collector over SSH; protocol/, agent/ (its tasks), builds/ (embedded)
+cmd/nav-collector/    the collector binary (Linux; standard library only)
 modules/kubernetes/   Kubernetes clusters
 modules/all/          blank-imports every built-in module
 docs/                 design and user docs
@@ -696,5 +698,5 @@ on drift. The same comparison will power plan output.
 | 13 | Plan/apply with backup, rollback and audit log | planned |
 | 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view, per-site SSH known_hosts (`nav known-hosts`). Not yet: reports |
 | 15 | goreleaser, completions, docs | planned |
-| 16 | Container analysis: runtime APIs over SSH, the push-and-run collector, container checks; see [remote-collector.md](remote-collector.md) | in progress: C1 done (`modules/container`: Docker and Podman over forwarded sockets or the CLI, 13 checks). Next: the collector (C2) |
+| 16 | Container analysis: runtime APIs over SSH, the push-and-run collector, container checks; see [remote-collector.md](remote-collector.md) | in progress: C1 and C2 done (`modules/container` over forwarded sockets or the CLI; `nav-collector` pushed and run once for namespace, DNS and cgroup data, 15 checks). Next: packaging and signed packs (C3) |
 | 17 | NFS and SMB diagnostics: client mounts, NFS servers, CIFS and Samba, cross-target joins; see [network-storage.md](network-storage.md) | designed |

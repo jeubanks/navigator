@@ -69,8 +69,13 @@ containers, OOM kills, health checks, ports published on all addresses
 (and where Docker's rules let them past firewalld or ufw), privileged
 containers and socket mounts, stale or old images, limits, container
 subnets that overlap the host's routes, IPv4 forwarding, storage and
-unbounded logs. See [docs/remote-collector.md](docs/remote-collector.md)
-for the plan for deeper reads.
+unbounded logs. With `collector_push: true`
+nav also copies a 1.2 MB Linux helper (`nav-collector`) to the host, runs
+it once (as root through sudo when allowed) and it deletes itself; it reads
+each container's interfaces, MTU, routes and DNS from inside its network
+namespace and its cgroup memory and OOM-kill counts, for `container.mtu`,
+`container.dns` and `container.oom`. See
+[docs/remote-collector.md](docs/remote-collector.md).
 Kubernetes is a registered stub. Apply and reports come later.
 
 ## Quick start
@@ -247,6 +252,10 @@ Root-only facts (firewall rules, socket owners, and `lldpctl` for `nav map`) use
 prompts for the sudo password of every selected SSH target.
 
 ## Development
+
+`make build` builds the collector for linux amd64, arm64 and arm first and
+embeds it; a plain `go build ./cmd/nav` has no collector (set
+`NAV_COLLECTOR_DIR` to a directory of `nav-collector-linux-<arch>` builds).
 
 ```sh
 make test     # unit tests

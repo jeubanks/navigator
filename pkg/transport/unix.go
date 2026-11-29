@@ -37,3 +37,14 @@ func (Local) DialUnix(ctx context.Context, path string) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", path)
 }
+
+// Inputter is implemented by transports that can feed a command bytes on
+// its standard input. The collector upload uses it.
+type Inputter interface {
+	RunInput(ctx context.Context, cmd string, stdin []byte) (Result, error)
+}
+
+// RunInput implements Inputter over SSH.
+func (t *sshTransport) RunInput(ctx context.Context, cmd string, stdin []byte) (Result, error) {
+	return t.run(ctx, cmd, string(stdin))
+}

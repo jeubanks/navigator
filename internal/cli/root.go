@@ -171,7 +171,44 @@ func (o *options) loadInventory() (*inventory.Inventory, error) {
 			Name: "localhost", Kind: inventory.KindHost, Platform: controllerOS, Transport: "local",
 		}}}, nil
 	}
-	return inventory.Load(path)
+	inv, err := inventory.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.applyPolicy(inv); err != nil {
+		return nil, err
+	}
+	return inv, nil
+}
+
+// applyPolicy enforces the selected project's policy on every target, above
+// anything the inventory says: a target var the modules read and the
+// inventory cannot override.
+func (o *options) applyPolicy(inv *inventory.Inventory) error {
+	sc, err := o.currentScope()
+	if err != nil || sc.Default() {
+		return nil //nolint:nilerr // no project, no policy
+	}
+	ws, err := o.workspace()
+	if err != nil {
+		return err
+	}
+	p, err := ws.Project(sc.Project)
+	if err != nil {
+		return err
+	}
+	if err := p.Policy.Validate(); err != nil {
+		return fmt.Errorf("project %s: %w", p.Name, err)
+	}
+	if p.Policy.CollectorPush == workspace.PolicyDeny {
+		for i := range inv.Targets {
+			if inv.Targets[i].Vars == nil {
+				inv.Targets[i].Vars = map[string]any{}
+			}
+			inv.Targets[i].Vars["collector_policy"] = workspace.PolicyDeny
+		}
+	}
+	return nil
 }
 
 // inventoryFile is the inventory path nav reads, or "" when there is none

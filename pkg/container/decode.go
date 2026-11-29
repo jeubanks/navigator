@@ -101,6 +101,7 @@ type inspect struct {
 	LogPath      string
 	State        struct {
 		Status      string
+		Pid         int
 		Restarting  bool
 		OOMKilled   bool
 		ExitCode    int
@@ -186,6 +187,7 @@ func (r *inspect) container(redact bool) Container {
 		NetworkMode:   r.HostConfig.NetworkMode,
 		LogDriver:     r.HostConfig.LogConfig.Type,
 		LogPath:       r.LogPath,
+		PID:           r.State.Pid,
 	}
 	if r.ImageName != "" {
 		c.Image = r.ImageName
