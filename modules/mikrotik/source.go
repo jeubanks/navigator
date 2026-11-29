@@ -239,7 +239,38 @@ func read(ctx context.Context, src source, maxRoutes int) (*snapshot, error) {
 		}
 		s.data[p] = rs
 	}
+	recheckCPU(ctx, src, s)
 	return s, nil
+}
+
+// cpuRecheckAt and cpuRecheckDelay: a cpu-load reading this high is read
+// again after a pause. Small switches (a CRS328 has one 800 MHz core)
+// spike on nav's own SSH login and table reads, and a check run straight
+// after a collect saw 98% where the switch idled at 6%.
+var (
+	cpuRecheckAt    = 50
+	cpuRecheckDelay = 2 * time.Second
+)
+
+// recheckCPU reads /system/resource again after a pause when the first
+// cpu-load was high, and keeps the lower reading.
+func recheckCPU(ctx context.Context, src source, s *snapshot) {
+	res := s.data[pResource]
+	if len(res) == 0 || res[0].int("cpu-load") < cpuRecheckAt {
+		return
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(cpuRecheckDelay):
+	}
+	again, err := src.get(ctx, pResource)
+	if err != nil || len(again) == 0 || again[0]["cpu-load"] == "" {
+		return
+	}
+	if again[0].int("cpu-load") < res[0].int("cpu-load") {
+		res[0]["cpu-load"] = again[0]["cpu-load"]
+	}
 }
 
 // worthReporting is false for a menu that exists on only some releases and

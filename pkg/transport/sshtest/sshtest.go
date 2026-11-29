@@ -31,6 +31,10 @@ import (
 // the session or the connection drops. The return value is the exit status.
 type Handler func(ctx context.Context, cmd string, stdout, stderr io.Writer) int
 
+// NoExitStatus is the Handler return value that closes the session
+// without an exit status, as sshd does when a session is torn down under it.
+const NoExitStatus = -1 << 20
+
 type stdinKey struct{}
 
 // Stdin returns the session's standard input inside a Handler. It reaches
@@ -346,9 +350,11 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 					code := s.handler(ctx, p.Command, &out, &errb)
 					_, _ = ch.Write(out.Bytes())
 					_, _ = ch.Stderr().Write(errb.Bytes())
-					status := make([]byte, 4)
-					binary.BigEndian.PutUint32(status, uint32(code)) //nolint:gosec // exit codes are small
-					_, _ = ch.SendRequest("exit-status", false, status)
+					if code != NoExitStatus {
+						status := make([]byte, 4)
+						binary.BigEndian.PutUint32(status, uint32(code)) //nolint:gosec // exit codes are small
+						_, _ = ch.SendRequest("exit-status", false, status)
+					}
 					_ = ch.CloseWrite()
 				}()
 			case req.Type == "signal":

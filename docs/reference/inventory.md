@@ -238,7 +238,7 @@ drift:
     - "system.kernel"   # with a dot: this exact key
 ```
 
-Facts that change on their own (uptime, counters, usage) are always left
+Facts that change on their own (uptime, counters, usage, learned MAC and ARP tables) are always left
 out unless `nav diff --all`.
 
 ## Credential references

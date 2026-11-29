@@ -49,6 +49,10 @@ var Volatile = []string{
 	"restart_count", "started_at", "finished_at", "pid", "memory_current", "memory_peak", "pids_current", "pressure_some_avg10",
 	"sessions", "running_units", "services.running", "services.active", "time", "clock", "current", "timer",
 	"*offset_ms", "frequency_ppm", "reach",
+	// Learned tables: switches and routers relearn MACs and ARP entries
+	// as hosts come and go, and the links in their facts are built from
+	// them. Topology changes still show in the map section.
+	"bridge_hosts", "fdb", "arp", "links.*",
 }
 
 // Options tune a comparison.

@@ -53,14 +53,14 @@ Each side of a diff is one of:
 | a file path | a saved baseline, run or map file |
 
 Output looks like this (here a group and a threshold were added to
-`navdev` in the inventory, and the switch learned a new MAC address):
+`navdev` in the inventory, and a phone dropped off the switch's MNDP
+neighbour list):
 
 ```
-SECTION  TARGET   ITEM                                         CHANGE  BEFORE  AFTER
-config   navdev   groups[web]                                  added   -       present
-config   navdev   vars.mem_warn_pct                            added   -       95
-facts    switch1  mikrotik:bridge_hosts[ether12#62].interface  added   -       ether12
-facts    switch1  mikrotik:bridge_hosts[ether12#62].mac        added   -       7c:38:66:01:44:d4
+SECTION  TARGET   ITEM                                         CHANGE   BEFORE             AFTER
+config   navdev   groups[web]                                  added    -                  present
+config   navdev   vars.mem_warn_pct                            added    -                  95
+facts    switch1  mikrotik:neighbors[10.0.10.76].address       removed  10.0.10.76         -
 ```
 
 The sections are:
@@ -78,18 +78,16 @@ captured is compared.
 
 ### Noise
 
-Some facts change on their own: uptime, counters, usage. nav leaves those
-out and tells you how many it skipped. `--all` keeps them.
+Some facts change on their own: uptime, counters, usage, and the MAC
+and ARP tables switches relearn as laptops and phones come and go (with
+the links nav builds from them). nav leaves those out and tells you how
+many it skipped. `--all` keeps them. Real topology changes still show in
+the map section.
 
-Switches are busy, though. Their MAC tables, ARP tables and the links
-nav infers from them change every few minutes as laptops and phones come
-and go, so a diff of a live switch's facts can run to hundreds of lines.
-When you care about configuration rather than who is plugged in, leave
-those out:
+When you care about configuration rather than state, compare less:
 
 ```sh
-nav diff before-upgrade --ignore bridge_hosts --ignore arp --ignore links
-nav diff before-upgrade --only config,checks      # or skip facts entirely
+nav diff before-upgrade --only config,checks
 ```
 
 To leave out more, add patterns. For one run:

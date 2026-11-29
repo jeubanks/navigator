@@ -28,17 +28,6 @@ default project.
 
 ## Logging in
 
-### `no transport set for remote address`
-
-The target has an address but nav does not know how to reach it. Add
-`transport: ssh` (or `snmp`, `api`) to the access profile or to
-`defaults`:
-
-```yaml
-defaults:
-  transport: ssh
-```
-
 ### `is not in known_hosts ... verify it, then add it`
 
 nav will not trust a host key it has not seen. Check the fingerprint in

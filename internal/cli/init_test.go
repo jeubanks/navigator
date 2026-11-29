@@ -271,3 +271,25 @@ func TestInitNeedsTerminalOrAnswers(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// Devices that announce themselves from outside the swept ranges (MikroTik
+// MNDP crosses the whole segment) must never become init targets.
+func TestInRanges(t *testing.T) {
+	ranges, err := discovery.ParseScope([]string{"10.0.10.87", "10.0.10.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		addrs []string
+		want  bool
+	}{
+		{[]string{"10.0.10.2"}, true},
+		{[]string{"192.168.88.1", "10.0.10.87"}, true},
+		{[]string{"10.0.10.1"}, false},
+		{nil, false},
+	} {
+		if got := inRanges(ranges, discovery.Candidate{Addresses: tc.addrs}); got != tc.want {
+			t.Errorf("inRanges(%v) = %v, want %v", tc.addrs, got, tc.want)
+		}
+	}
+}

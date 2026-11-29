@@ -101,13 +101,14 @@ web-1   user      ops         access linux (platform linux)
 
 `nav inventory access` lists every profile and the targets it applies to.
 
-### Always set a transport
+### Transports
 
 nav needs to know how to reach each target: `ssh`, `snmp`, `api`
-(RouterOS REST), `local` (this machine) or `kubeconfig`. Put
-`transport:` in the profile or in `defaults`. A target with an address and
-no transport fails with `no transport set for remote address`.
-`platform: snmp` implies `transport: snmp`.
+(RouterOS REST), `local` (this machine) or `kubeconfig`. It takes the
+transport from the target, then its profiles, then `defaults`.
+`platform: snmp` implies `transport: snmp`. A host or switch with a
+remote address and no transport set anywhere goes over `ssh`;
+`nav inventory show` says so ("remote address (ssh)").
 
 ## Credential references
 
