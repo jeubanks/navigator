@@ -52,6 +52,12 @@ pkg/netcheck/         BGP, OSPF and bond checks over that model, shared by modul
 modules/linux/        Linux host diagnostics
 modules/mikrotik/     MikroTik RouterOS switches
 modules/snmp/         any switch or router over SNMP v1/v2c/v3 (standard MIBs)
+modules/container/    Docker and Podman containers on Linux hosts
+pkg/container/        vendor-neutral container model, GET-only engine API client, CLI readers
+pkg/collector/        push-and-run of nav-collector over SSH; protocol/, agent/ (its tasks), builds/ (embedded)
+cmd/nav-collector/    the collector binary (Linux; standard library only)
+modules/netfs/        NFS client mounts (and later servers, SMB and Samba)
+pkg/netfs/            network file system model; mountinfo, mountstats, fstab and kernel log parsers
 modules/kubernetes/   Kubernetes clusters
 modules/all/          blank-imports every built-in module
 docs/                 design and user docs
@@ -175,6 +181,11 @@ the engine.
   `keyboard-interactive` methods (PAM setups often allow only the latter);
   keyboard-interactive answers only echo-off questions, and only once, so a
   password is never sent in reply to a visible prompt or an OTP request.
+- **Unix sockets:** `DialUnix` (`transport.UnixDialer`) forwards a stream
+  to a unix socket on the target over the pooled connection with OpenSSH's
+  `direct-streamlocal@openssh.com`, as the login user. The container module
+  reads Docker and Podman this way. sshd refuses it when
+  `AllowStreamLocalForwarding` or `DisableForwarding` says no.
 - **Timeouts:** `connect_timeout` (default 10s) bounds TCP connect plus
   handshake, and the engine's per-target context bounds everything. When a
   context ends mid-command the session is sent `SIGKILL` and closed.
@@ -689,3 +700,5 @@ on drift. The same comparison will power plan output.
 | 13 | Plan/apply with backup, rollback and audit log | planned |
 | 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view, per-site SSH known_hosts (`nav known-hosts`). Not yet: reports |
 | 15 | goreleaser, completions, docs | planned |
+| 16 | Container analysis: runtime APIs over SSH, the push-and-run collector, container checks; see [remote-collector.md](remote-collector.md) | in progress: C1 and C2 done (`modules/container` over forwarded sockets or the CLI; `nav-collector` pushed and run once for namespace, DNS and cgroup data, 15 checks). Next: packaging and signed packs (C3) |
+| 17 | NFS and SMB diagnostics: client mounts, NFS servers, CIFS and Samba, cross-target joins; see [network-storage.md](network-storage.md) | in progress: S1 to S4 done (`modules/netfs`: NFS client mounts, NFS servers, SMB mounts and Samba, 33 checks, never touching a mount, plus 7 checks across targets through `module.Joiner` and the saved map, collector tasks for mounts in containers and other namespaces, and opt-in read probes and latency trends): done |

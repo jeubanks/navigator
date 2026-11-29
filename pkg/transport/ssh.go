@@ -685,7 +685,7 @@ func (t *sshTransport) run(ctx context.Context, cmd, stdin string) (Result, erro
 	case <-ctx.Done():
 		_ = sess.Signal(ssh.SIGKILL)
 		_ = sess.Close()
-		<-done
+		<-done //nolint:errcheck // wait for Run to return; its error is the kill's
 		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, ctx.Err()
 	}
 

@@ -65,6 +65,31 @@ type Project struct {
 	// passwords are never used for another's devices.
 	SharedKeyring bool      `json:"shared_keyring,omitempty" yaml:"shared_keyring,omitempty"`
 	Created       time.Time `json:"created" yaml:"created"`
+	// Policy is what the customer allows nav to do in this project. It
+	// overrides every inventory, profile and target setting.
+	Policy Policy `json:"policy,omitzero" yaml:"policy,omitempty"`
+}
+
+// Policy values.
+const (
+	PolicyAllow = "allow"
+	PolicyDeny  = "deny"
+)
+
+// Policy holds a project's limits on what nav may do.
+type Policy struct {
+	// CollectorPush: deny forbids copying and running nav-collector on
+	// this project's targets. Empty or allow leaves it to the inventory.
+	CollectorPush string `json:"collector_push,omitempty" yaml:"collector_push,omitempty"`
+}
+
+// Validate checks the policy's values.
+func (p Policy) Validate() error {
+	switch p.CollectorPush {
+	case "", PolicyAllow, PolicyDeny:
+		return nil
+	}
+	return fmt.Errorf("policy.collector_push %q: use allow or deny", p.CollectorPush)
 }
 
 // Site is one location or network of a project.

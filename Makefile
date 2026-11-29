@@ -8,12 +8,15 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Commit=$(COMMIT) \
 	-X $(PKG)/internal/version.Date=$(DATE)
 
-.PHONY: all build test race cover lint fmt tidy run clean help
+.PHONY: all ci build collectors test race cover lint fmt tidy run clean help
 
 all: lint test build ## Lint, test and build
 
-build: ## Build bin/nav
-	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/nav
+build: collectors ## Build bin/nav with the nav-collector builds embedded
+	CGO_ENABLED=0 go build -trimpath -tags embedcollector -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/nav
+
+collectors: ## Build nav-collector for linux amd64, arm64 and arm into pkg/collector/builds/files
+	go run ./pkg/collector/builds/gen.go -version $(VERSION) -commit $(COMMIT)
 
 test: ## Run unit tests
 	go test ./...
@@ -28,6 +31,10 @@ cover: ## Run tests with coverage report
 lint: ## Run golangci-lint
 	golangci-lint run ./...
 
+ci: ## Local gate before anything lands on develop: tests, then lint as Linux, macOS and Windows
+	go test ./...
+	for os in linux darwin windows; do echo "lint GOOS=$$os"; GOOS=$$os golangci-lint run ./... || exit 1; done
+
 fmt: ## Format code
 	gofmt -s -w .
 
@@ -38,7 +45,7 @@ run: build ## Build and run with ARGS="..."
 	./bin/$(BINARY) $(ARGS)
 
 clean: ## Remove build output
-	rm -rf bin dist coverage.out
+	rm -rf bin dist coverage.out pkg/collector/builds/files
 
 help: ## Show targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-8s %s\n", $$1, $$2}'

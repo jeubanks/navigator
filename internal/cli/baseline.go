@@ -527,6 +527,9 @@ func (o *options) liveState(ctx context.Context, timeoutSet, selected bool, rf *
 				results = append(results, *r)
 			}
 		}
+		if op == engine.OpCheck {
+			results = append(results, o.joinChecks(results, targets, "default")...)
+		}
 		for _, r := range results {
 			if r.Error != "" {
 				failed = true

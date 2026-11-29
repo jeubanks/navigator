@@ -99,9 +99,10 @@ type Server struct {
 	Port    int
 	HostKey ssh.Signer
 
-	handler    Handler
-	authorized map[string]bool
-	ln         net.Listener
+	handler     Handler
+	streamLocal func(path string) (net.Conn, error)
+	authorized  map[string]bool
+	ln          net.Listener
 
 	mu      sync.Mutex
 	conns   map[net.Conn]bool
@@ -128,6 +129,11 @@ type Options struct {
 	// ServerVersion is the greeting the server sends, for example
 	// "SSH-2.0-OpenSSH_9.9". Default: the x/crypto/ssh one.
 	ServerVersion string
+	// StreamLocal answers direct-streamlocal@openssh.com channels (unix
+	// socket forwarding): it returns the connection to splice the channel
+	// to, or an error to reject it with. Nil rejects every such channel,
+	// as an sshd with AllowStreamLocalForwarding no does.
+	StreamLocal func(path string) (net.Conn, error)
 }
 
 // NewServer starts a server that accepts the given client public keys and
@@ -148,13 +154,14 @@ func NewServerWithOptions(t testing.TB, h Handler, o Options) *Server {
 	}
 	addr := ln.Addr().(*net.TCPAddr)
 	s := &Server{
-		Host:       "127.0.0.1",
-		Port:       addr.Port,
-		HostKey:    hk.Signer,
-		handler:    h,
-		authorized: map[string]bool{},
-		ln:         ln,
-		conns:      map[net.Conn]bool{},
+		Host:        "127.0.0.1",
+		Port:        addr.Port,
+		HostKey:     hk.Signer,
+		handler:     h,
+		streamLocal: o.StreamLocal,
+		authorized:  map[string]bool{},
+		ln:          ln,
+		conns:       map[net.Conn]bool{},
 	}
 	for _, k := range o.AuthorizedKeys {
 		s.authorized[string(k.Marshal())] = true
@@ -280,6 +287,14 @@ func (s *Server) handleConn(c net.Conn, cfg *ssh.ServerConfig) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for nc := range chans {
+		if nc.ChannelType() == "direct-streamlocal@openssh.com" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.handleStreamLocal(nc)
+			}()
+			continue
+		}
 		if nc.ChannelType() != "session" {
 			_ = nc.Reject(ssh.UnknownChannelType, "only session channels")
 			continue
@@ -344,4 +359,40 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			}
 		}
 	}
+}
+
+// handleStreamLocal splices a unix socket forwarding channel to the
+// connection StreamLocal returns.
+func (s *Server) handleStreamLocal(nc ssh.NewChannel) {
+	if s.streamLocal == nil {
+		_ = nc.Reject(ssh.Prohibited, "administratively prohibited")
+		return
+	}
+	var p struct {
+		SocketPath string
+		Reserved0  string
+		Reserved1  uint32
+	}
+	if err := ssh.Unmarshal(nc.ExtraData(), &p); err != nil {
+		_ = nc.Reject(ssh.ConnectionFailed, "bad request")
+		return
+	}
+	conn, err := s.streamLocal(p.SocketPath)
+	if err != nil {
+		_ = nc.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(conn, ch); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(ch, conn); _ = ch.CloseWrite(); done <- struct{}{} }()
+	<-done
+	_ = conn.Close()
+	_ = ch.Close()
+	<-done
 }

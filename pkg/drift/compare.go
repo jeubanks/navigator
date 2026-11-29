@@ -46,6 +46,7 @@ var Volatile = []string{
 	"rx_*", "tx_*", "stats", "*_packets", "*packets", "*errors", "*drops", "link_downs",
 	"free_bytes", "avail_bytes", "used_bytes", "used_pct", "load_pct", "load*", "cpu_load", "mem_avail*", "mem_free*",
 	"free_memory", "free_hdd_space", "health",
+	"restart_count", "started_at", "finished_at", "pid", "memory_current", "memory_peak", "pids_current", "pressure_some_avg10",
 	"sessions", "running_units", "services.running", "services.active", "time", "clock", "current", "timer",
 	"*offset_ms", "frequency_ppm", "reach",
 }

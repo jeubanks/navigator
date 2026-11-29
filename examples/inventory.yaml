@@ -60,7 +60,8 @@ access:
     vars:
       # Read firewall rules, socket owners and (for nav map) lldpctl with
       # "sudo -n" (needs passwordless sudo for firewall-cmd/ufw/nft, ss
-      # and lldpctl).
+      # and lldpctl). The container module also uses it for rootful Podman,
+      # and for Docker when the login user is not in the docker group.
       sudo: true
       # Network check thresholds and probes (defaults shown). Set them here
       # for every Linux host, or on one target.
@@ -85,6 +86,48 @@ access:
       # ntp_servers: [10.0.0.1, ntp1.example.com]   # the servers it must use; unset: not checked
       # ntp_skew_warn_ms: 500        # clock vs the other targets (ntp.skew), beyond what nav can measure
       # ntp_skew_fail_ms: 2000
+      # Container checks (module container: Docker and Podman; defaults shown).
+      # container_runtimes: [docker, podman, podman-rootless]   # default: every runtime found
+      # container_socket_forward: true   # read the engine API over SSH unix-socket forwarding; false: CLI only
+      # container_redact_env: true   # keep env var names only, hide secret-looking label values
+      # container_workers: 4         # inspect requests at once
+      # container_ignore: ["k8s_POD_*"]   # container name patterns to leave out
+      # container_restart_warn: 5    # restarts since created; 0 off
+      # container_expose_allow: ["80/tcp", 443]   # ports expected on all addresses
+      # container_image_max_age_days: 180   # 0 off
+      # container_require_memory_limit: false   # warn on running containers with no memory limit
+      # container_cpu_overcommit: 2.0   # warn when CPU limits add up to more than this × host CPUs
+      # container_log_max_mb: 1024   # warn on larger log files; 0 off
+      # Remote collector (docs/remote-collector.md): nav copies a small Linux
+      # binary to the host, runs it once and it deletes itself. Off by default;
+      # a project can forbid it with policy.collector_push: deny in project.yaml.
+      # collector_push: false        # true: read container namespaces (MTU, routes, DNS) and cgroups
+      # collector_run_as: auto       # auto (root when sudo is allowed), user or root
+      # collector_dir: ""            # one directory to use on the host instead of the search list
+      # collector_timeout: 60s       # wall time on the host, kept under the target timeout
+      # collector_max_memory_mb: 256 # hard memory limit; a quarter of it is the soft limit
+      # collector_cpus: 1            # GOMAXPROCS
+      # collector_nice: 19
+      # NFS client checks (module netfs; defaults shown). nav never opens a path on
+      # a network mount: a hung hard mount would block it, unkillably.
+      # netfs_sample_s: 5            # seconds between two mountstats readings; 0 off
+      # nfs_retrans_warn_pct: 1      # retransmitted calls
+      # nfs_rtt_warn_ms: 20          # average round trip of READ, WRITE, COMMIT, GETATTR, LOOKUP, ACCESS
+      # netfs_probe_reachability: true   # TCP connect to each server's port (bash /dev/tcp)
+      # nfs_probe_timeout_s: 2
+      # netfs_ignore_mounts: ["/mnt/scratch*"]   # mount point patterns to leave out
+      # netfs_probe_mounts: []       # mounts nav may statfs through the collector (opt-in: on a hung
+      #                              # mount the collector stays behind until the server answers)
+      # netfs_read_probe: []         # existing files on network mounts to read with O_DIRECT (needs the
+      #                              # collector; nav never creates or writes them)
+      # netfs_read_probe_mb: 64      # how much of each to read, at most 1024
+      # netfs_read_probe_timeout_s: 30
+      # netfs_read_min_mibps: 0      # warn below this throughput; 0 only reports it
+      # nfs_rtt_trend_factor: 2      # warn when round trips grow this much over the last saved check run
+      # nfs_rtt_trend_floor_ms: 5    # ...and by more than this
+      # nfs_export_max_prefix: 24    # rw or no_root_squash exports wider than this warn or fail
+      # smb_require_seal: false      # warn on SMB mounts without seal (encryption)
+      # samba_require_encrypt_shares: []   # Samba shares that must have smb encrypt = required
 
   # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
   # SSH password login for a user once that user has a key, unless

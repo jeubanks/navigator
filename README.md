@@ -67,6 +67,45 @@ own inventory, saved maps, saved runs and baselines (`nav project`,
 config, facts, check results and maps, and `nav diff` shows what drifted
 since, against the targets now, the latest saved runs or another baseline,
 with exit code 2 on drift for CI; the TUI's Drift view does the same.
+The container module reads Docker and Podman (rootful and rootless) on
+Linux hosts without installing anything: the engine API over the SSH
+connection's unix-socket forwarding (GET requests to a fixed list of
+paths only), or the runtime's CLI, through sudo when allowed. It collects
+containers, networks and images (env var values redacted) and checks
+runtimes that are installed but down, crashed or restart-looping
+containers, OOM kills, health checks, ports published on all addresses
+(and where Docker's rules let them past firewalld or ufw), privileged
+containers and socket mounts, stale or old images, limits, container
+subnets that overlap the host's routes, IPv4 forwarding, storage and
+unbounded logs. With `collector_push: true`
+nav also copies a 1.2 MB Linux helper (`nav-collector`) to the host, runs
+it once (as root through sudo when allowed) and it deletes itself; it reads
+each container's interfaces, MTU, routes and DNS from inside its network
+namespace and its cgroup memory and OOM-kill counts, for `container.mtu`,
+`container.dns` and `container.oom`. See
+[docs/remote-collector.md](docs/remote-collector.md).
+The netfs module checks NFS client mounts without ever touching them (a
+hung hard mount would block any tool that does): servers not responding
+from the kernel log, retransmissions, latency and transport backlog from
+two readings of `/proc/self/mountstats`, stale file handles, risky mount
+options, mounts missing from or left out of fstab, NFSv3 locking helpers,
+and a TCP connect to each server; on NFS servers, exports open too
+widely, exports that drifted from `/etc/exports`, nfsd thread starvation,
+enabled versions, firewalld and ufw rules, export space, SELinux, and the
+Kerberos and ID-mapping setup; for SMB mounts, the dialect, NTLM and
+plaintext or world-readable credentials, broken or reconnecting sessions;
+and on Samba servers, testparm errors, SMB1 or NTLMv1 allowed, guest
+access, missing or mislabelled share paths, AD trust, firewall and space.
+Across targets it matches each mount with its server: the export or share
+still exists and admits the client, versions, ID-mapping domains, clocks,
+the MTU along the path in the saved map, and servers several clients are
+slow to. With the collector it also finds network mounts inside
+containers and other mount namespaces, names the containers using each
+host mount and volume, and (opt-in) times a statfs on named mounts and a
+read-only O_DIRECT read of named files; saved check runs give latency
+trends.
+See
+[docs/network-storage.md](docs/network-storage.md).
 Kubernetes is a registered stub. Apply and reports come later.
 
 ## Quick start
@@ -243,6 +282,12 @@ Root-only facts (firewall rules, socket owners, and `lldpctl` for `nav map`) use
 prompts for the sudo password of every selected SSH target.
 
 ## Development
+
+`make build` builds the collector for linux amd64, arm64 and arm first and
+embeds it; a plain `go build ./cmd/nav` has no collector (set
+`NAV_COLLECTOR_DIR` to a directory of `nav-collector-linux-<arch>` builds).
+`make ci` is the gate before anything lands on `develop`: the tests, then
+golangci-lint as Linux, macOS and Windows.
 
 ```sh
 make test     # unit tests
