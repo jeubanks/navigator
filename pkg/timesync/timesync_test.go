@@ -98,6 +98,17 @@ func TestCheck(t *testing.T) {
 			msg:  map[string]string{"linux.ntp": "chrony synchronized to 10.0.0.1, stratum 3, offset +200µs", "linux.ntp-sources": "2 of 2 sources reachable, following 10.0.0.1"},
 		},
 		{
+			name: "daemon running, state unreadable",
+			st: &Status{Daemon: DaemonChrony, Running: []string{DaemonChrony}, Unavailable: map[string]string{
+				"tracking": "506 Cannot talk to daemon", "sources": "506 Cannot talk to daemon",
+			}},
+			want: map[string]module.Status{"linux.ntp": module.StatusWarn, "linux.ntp-sources": module.StatusSkip},
+			msg: map[string]string{
+				"linux.ntp":         "cannot tell whether chrony is synchronized: sources: 506 Cannot talk to daemon; tracking: 506 Cannot talk to daemon",
+				"linux.ntp-sources": "cannot read the NTP sources: sources: 506 Cannot talk to daemon",
+			},
+		},
+		{
 			name: "offset over warn, one source down",
 			st:   synced("10.0.0.1", -250, src("10.0.0.1", true), src("10.0.0.2", false)),
 			want: map[string]module.Status{"linux.ntp": module.StatusWarn, "linux.ntp-sources": module.StatusWarn},

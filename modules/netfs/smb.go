@@ -43,11 +43,13 @@ type smbClient struct {
 	stats    *netfs.CIFSStats
 	credMode map[string]string // credentials file -> "mode owner"
 	notRead  map[string]string
+	network  []string // every network mount point, ignored ones included
 }
 
 func (h *host) readSMB(ctx context.Context, x exec, network []string) {
 	c := &h.smb
 	c.notRead = map[string]string{}
+	c.network = network
 	// DebugData shows its connections only to root on current kernels.
 	if res, err := x.run(ctx, CmdCIFSDebug, x.sudo); err == nil && res.ExitCode == 0 {
 		c.servers = netfs.ParseCIFSDebug(res.Stdout)
@@ -61,7 +63,7 @@ func (h *host) readSMB(ctx context.Context, x exec, network []string) {
 	}
 	var creds []string
 	for _, e := range c.fstab {
-		if p := e.Options["credentials"]; strings.HasPrefix(p, "/") && !underAny(p, network) {
+		if p := credFile(e); strings.HasPrefix(p, "/") && !underAny(p, network) {
 			creds = append(creds, p)
 		}
 	}
@@ -69,15 +71,41 @@ func (h *host) readSMB(ctx context.Context, x exec, network []string) {
 	creds = compact(creds)
 	if len(creds) > 0 {
 		c.credMode = map[string]string{}
-		if res, err := x.run(ctx, CmdFileModes(creds), false); err == nil {
-			for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
-				f := strings.SplitN(line, " ", 3)
-				if len(f) == 3 {
-					c.credMode[f[2]] = f[0] + " " + f[1]
-				}
+		c.statCreds(ctx, x, creds, false)
+		// The usual place, /root, is closed to the login user: ask root
+		// for what the user could not see.
+		var missing []string
+		for _, p := range creds {
+			if _, ok := c.credMode[p]; !ok {
+				missing = append(missing, p)
 			}
 		}
+		if len(missing) > 0 && x.sudo {
+			c.statCreds(ctx, x, missing, true)
+		}
 	}
+}
+
+func (c *smbClient) statCreds(ctx context.Context, x exec, paths []string, root bool) {
+	res, err := x.run(ctx, CmdFileModes(paths), root)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+		f := strings.SplitN(line, " ", 3)
+		if len(f) == 3 {
+			c.credMode[f[2]] = f[0] + " " + f[1]
+		}
+	}
+}
+
+// credFile is an fstab entry's credentials file; mount.cifs also takes
+// cred= for it.
+func credFile(e netfs.FstabEntry) string {
+	if p := e.Options["credentials"]; p != "" {
+		return p
+	}
+	return e.Options["cred"]
 }
 
 func underAny(p string, mounts []string) bool {
@@ -164,12 +192,24 @@ func (h *host) checkSMBSecurity(requireSeal bool) module.CheckResult {
 		}
 	}
 	for _, e := range h.smb.fstab {
-		if _, ok := e.Options["password"]; ok {
+		_, pw := e.Options["password"]
+		_, pass := e.Options["pass"]
+		if pw || pass {
 			v.add(module.StatusFail, "fstab has the password for %s in plain text (anyone can read /etc/fstab); use credentials= with a 0600 file", e.File)
 		}
-		p := e.Options["credentials"]
+		p := credFile(e)
+		if !strings.HasPrefix(p, "/") {
+			continue
+		}
 		mode, ok := h.smb.credMode[p]
-		if p == "" || !ok {
+		if !ok {
+			// Not read: on a network mount (never opened), or not
+			// visible to this user. Unchecked is not private.
+			why := "nav could not read its mode; set vars.sudo or become_credentials"
+			if underAny(p, h.smb.network) {
+				why = "it is on a network mount, which nav never opens"
+			}
+			v.add(module.StatusWarn, "credentials file %s for %s not checked: %s", p, e.File, why)
 			continue
 		}
 		perm, owner, _ := strings.Cut(mode, " ")
@@ -208,7 +248,12 @@ func (h *host) checkSMBReconnects() module.CheckResult {
 		}
 	}
 	dedupe(v)
-	return v.result("smb.reconnects", "SMB connections are up with no reconnects")
+	r := v.result("smb.reconnects", "SMB connections are up with no reconnects")
+	if why, ok := h.unavailable["kernel log"]; ok && r.Status == module.StatusPass {
+		// The cifs counters still count; only the log's messages are missing.
+		r.Message += " (kernel log not read: " + why + ")"
+	}
+	return r
 }
 
 func (h *host) checkSMBReachable() module.CheckResult {
@@ -545,6 +590,9 @@ func (s *samba) checkFirewall(srv *server) module.CheckResult {
 		if !allowed {
 			v.add(module.StatusFail, "firewalld is active and no zone that carries clients allows samba (445/tcp)")
 		}
+	}
+	if srv.firewall == "ufw" && !ufwAllows(srv.ufwStatus, 445, "Samba", "CIFS") {
+		v.add(module.StatusFail, "ufw is active and does not allow 445/tcp (ufw allow Samba)")
 	}
 	return v.result("samba.firewall", srv.firewall+" allows SMB")
 }

@@ -200,13 +200,16 @@ synchronized (stratum 16, or chrony following its own local clock).
 `ntp_offset_fail_ms` 1000), warns on a stratum above `ntp_max_stratum`
 (off by default), and when two NTP daemons run at once. On RouterOS:
 `/system ntp client set enabled=yes servers=<ip>`. On Linux: enable
-`chronyd` and point it at the site's servers.
+`chronyd` and point it at the site's servers. **Warns** when a client runs
+but nav could not read whether it is synchronized (`chronyc` refused,
+`timedatectl` unreachable), naming what failed.
 
 ### linux.ntp-sources, mikrotik.ntp-sources, snmp.ntp-sources
 **Fails** when no time source is configured or none is reachable.
 **Warns** when some are unreachable, a source is a falseticker (its time
 disagrees with the others), or fewer than `ntp_min_sources` (1) are
 reachable. Check UDP 123 to the server and that the server is up.
+Skips when the sources could not be read.
 
 ### linux.ntp-servers, mikrotik.ntp-servers, snmp.ntp-servers
 Only with `ntp_servers` set. **Fails** when the device uses none of the
@@ -423,7 +426,9 @@ Lists the NFS mounts. **Warns** when part of the data could not be read.
 **Fails** when the kernel logged `server not responding` without a later
 `OK`, or a mount had major timeouts during the sample. **Warns** when a
 server stopped responding and came back. Check the server, and the
-network path to it.
+network path to it. Skips instead of passing when the kernel log could
+not be read (no journal access, or a `journalctl` without `-g`, as on
+RHEL 7).
 
 #### nfs.retrans
 **Warns** when over `nfs_retrans_warn_pct` (1%) of calls were
@@ -440,7 +445,8 @@ try `nconnect=`.
 
 #### nfs.stale
 **Warns** on `Stale file handle` errors: the export moved or the file
-system changed under the clients. Remount.
+system changed under the clients. Remount. Skips when the kernel log
+could not be read.
 
 #### nfs.mount-options
 **Fails** on `proto=udp` (silent data corruption on fast links) and NFSv2.
@@ -523,8 +529,10 @@ negotiation. Set `vers=3.1.1` (or `3.0`).
 #### smb.security
 **Fails** on weak `sec=` modes, a password in plain text in `/etc/fstab`,
 and a credentials file other users can read (`chmod 600`). **Warns** when
-the credentials file is not owned by root, and on unencrypted mounts when
-`smb_require_seal` is set.
+the credentials file is not owned by root, when nav could not check a
+credentials file at all (it stats `/root` files through sudo), and on
+unencrypted mounts when `smb_require_seal` is set. `cred=` and `pass=`
+count as `credentials=` and `password=`.
 
 #### smb.reconnects
 **Fails** when a connection, session or share needs reconnecting now.
@@ -563,6 +571,8 @@ encrypted, or a client is connected over SMB1.
 
 #### samba.firewall
 **Fails** when firewalld or ufw is active and SMB (445) is not allowed.
+For ufw, a rule allows it by port (`445`, `445/tcp`, `139,445/tcp`, a
+range), by the `Samba` profile, or for any port from a source.
 
 #### samba.share-space
 As `nfs.export-space`, for share paths.

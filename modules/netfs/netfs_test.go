@@ -210,3 +210,52 @@ func TestNavdevVars(t *testing.T) {
 		t.Errorf("server checks should still run: %v %v", got["nfs.exports"], got["samba.shares"])
 	}
 }
+
+// A journalctl that cannot run the query (RHEL 7 has no -g) is not a
+// clean kernel log: the checks that rest on it skip instead of passing.
+func TestKlogUnreadable(t *testing.T) {
+	rec := loadRecording(t, "navdev-server")
+	withNow(t, rec.RecordedAt)
+	for cmd := range rec.Commands {
+		if strings.Contains(cmd, "journalctl -k") {
+			rec.Commands[cmd] = recorded{Stderr: "journalctl: invalid option -- 'g'\n", Exit: 1}
+		}
+	}
+	rs, err := New().Check(context.Background(), newEnv(&replay{rec: rec}, map[string]any{"sudo": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]module.CheckResult{}
+	for _, r := range rs {
+		got[r.ID] = r
+	}
+	expect(t, got, map[string]module.Status{"nfs.not-responding": module.StatusSkip, "nfs.stale": module.StatusSkip})
+	if m := got["nfs.stale"].Message; !strings.Contains(m, "invalid option") {
+		t.Errorf("stale: %s", m)
+	}
+}
+
+// A credentials file nav could not stat is unchecked, not private; cred=
+// and pass= are the aliases mount.cifs takes.
+func TestSMBSecurityCredentials(t *testing.T) {
+	h := &host{smb: smbClient{
+		fstab: []pkg.FstabEntry{
+			{File: "/mnt/a", Type: "cifs", Options: map[string]string{"credentials": "/root/.smbcred"}},
+			{File: "/mnt/b", Type: "cifs", Options: map[string]string{"cred": "/etc/smb-b"}},
+			{File: "/mnt/c", Type: "cifs", Options: map[string]string{"pass": "hunter2"}},
+		},
+		credMode: map[string]string{"/etc/smb-b": "644 root"},
+	}}
+	r := h.checkSMBSecurity(false)
+	if r.Status != module.StatusFail {
+		t.Errorf("status = %s, want fail", r.Status)
+	}
+	for _, want := range []string{"/root/.smbcred for /mnt/a not checked", "/etc/smb-b for /mnt/b is mode 644", "password for /mnt/c in plain text"} {
+		if !strings.Contains(r.Message, want) {
+			t.Errorf("message lacks %q: %s", want, r.Message)
+		}
+	}
+	if strings.Contains(r.Message, "hunter2") {
+		t.Error("the password reached the message")
+	}
+}

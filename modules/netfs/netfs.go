@@ -326,10 +326,29 @@ func (h *host) readKlog(ctx context.Context, x exec) {
 		h.unavailable["kernel log"] = err.Error()
 	case strings.TrimSpace(res.Stdout) == "" && denied(res):
 		h.unavailable["kernel log"] = "journal not readable by this user; set vars.sudo or become_credentials"
-	default:
-		// journalctl -g exits 1 when nothing matched.
+	case res.ExitCode == 0, res.ExitCode == 1 && strings.TrimSpace(res.Stderr) == "":
+		// journalctl -g exits 1 when nothing matched, saying nothing.
 		h.events = netfs.ParseKlog(res.Stdout)
+	default:
+		// Missing journalctl (127), one without -g (systemd before 237,
+		// RHEL 7: "invalid option"), or built without pattern support.
+		why := firstLine(strings.TrimSpace(res.Stderr))
+		if why == "" {
+			why = "no message"
+		}
+		h.unavailable["kernel log"] = fmt.Sprintf("journalctl -k -g exit %d: %s", res.ExitCode, why)
 	}
+}
+
+// klogUnread turns a pass that rests on the kernel log into a skip when
+// the log could not be read: no messages read is not no messages logged.
+func (h *host) klogUnread(r module.CheckResult) module.CheckResult {
+	why, ok := h.unavailable["kernel log"]
+	if ok && r.Status == module.StatusPass {
+		r.Status = module.StatusSkip
+		r.Message = "kernel log not read (" + why + ")"
+	}
+	return r
 }
 
 func markFstab(mounts []netfs.Mount, fstab []netfs.FstabEntry) {
@@ -673,7 +692,7 @@ func (h *host) checkNotResponding() module.CheckResult {
 		}
 	}
 	sort.Strings(v.notes)
-	return v.result("nfs.not-responding", "every NFS server has answered since boot")
+	return h.klogUnread(v.result("nfs.not-responding", "every NFS server has answered since boot"))
 }
 
 func onMounts(mps []string) string {
@@ -773,7 +792,7 @@ func (h *host) checkStale() module.CheckResult {
 	if n > 0 {
 		v.add(module.StatusWarn, "%d stale file handle message(s) since boot, last %s ago: %s", n, ago(last.Time), last.Text)
 	}
-	return v.result("nfs.stale", "no stale file handles logged since boot")
+	return h.klogUnread(v.result("nfs.stale", "no stale file handles logged since boot"))
 }
 
 func (h *host) checkOptions() module.CheckResult {

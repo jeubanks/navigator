@@ -3,7 +3,9 @@ package netfs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jeubanks/navigator/pkg/module"
@@ -68,6 +70,7 @@ type server struct {
 	firewall   string              // firewalld, ufw or ""
 	zones      map[string]fwZone   // firewalld
 	ufwAllows  bool                // ufw allows 2049
+	ufwStatus  string              // ufw status output, for other ports
 	selinux    string              // Enforcing, Permissive, Disabled
 	booleans   map[string]bool     // nfs_export_all_rw/ro
 	paths      map[string]pathInfo // export path -> state
@@ -156,7 +159,8 @@ func gatherServer(ctx context.Context, x exec, sampleSecs int, network []string)
 	case s.units["ufw.service"].active == "active":
 		s.firewall = "ufw"
 		if res, err := x.run(ctx, CmdUFW, x.sudo); err == nil && res.ExitCode == 0 {
-			s.ufwAllows = ufwAllowsNFS(res.Stdout)
+			s.ufwStatus = res.Stdout
+			s.ufwAllows = ufwAllows(res.Stdout, 2049, "NFS")
 		} else {
 			s.notRead["firewall"] = rootNote(x)
 		}
@@ -326,11 +330,38 @@ func (z fwZone) allows(service, port string) bool {
 	return false
 }
 
-func ufwAllowsNFS(s string) bool {
+// ufwAllows reports whether "ufw status" output has an ALLOW rule that
+// covers TCP port, either by port (2049, 445/tcp, 139,445/tcp, 440:450/tcp),
+// by one of the application profiles named (Samba), or for any port
+// ("Anywhere ALLOW <source>"). An inactive ufw allows everything.
+func ufwAllows(s string, port int, apps ...string) bool {
 	for _, line := range strings.Split(s, "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 2 && (strings.HasPrefix(f[0], "2049") || f[0] == "NFS") && strings.Contains(line, "ALLOW") {
+		if strings.TrimSpace(line) == "Status: inactive" {
 			return true
+		}
+		// "Samba (v6)  ALLOW  Anywhere (v6)": drop the IPv6 markers.
+		f := slices.DeleteFunc(strings.Fields(line), func(w string) bool { return w == "(v6)" })
+		if len(f) < 2 || f[1] != "ALLOW" {
+			continue
+		}
+		to := f[0]
+		if to == "Anywhere" || slices.ContainsFunc(apps, func(a string) bool { return strings.EqualFold(a, to) }) {
+			return true
+		}
+		spec, proto, _ := strings.Cut(to, "/")
+		if proto != "" && proto != "tcp" {
+			continue
+		}
+		for _, p := range strings.Split(spec, ",") {
+			lo, hi, isRange := strings.Cut(p, ":")
+			if !isRange {
+				hi = lo
+			}
+			a, err1 := strconv.Atoi(lo)
+			b, err2 := strconv.Atoi(hi)
+			if err1 == nil && err2 == nil && a <= port && port <= b {
+				return true
+			}
 		}
 	}
 	return false
