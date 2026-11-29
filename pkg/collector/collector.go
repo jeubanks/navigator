@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -49,8 +51,11 @@ func ParsePlatform(out string) (Platform, error) {
 	switch p.Machine {
 	case "x86_64", "amd64":
 		p.GOARCH = "amd64"
-	case "aarch64", "arm64", "armv8b", "aarch64_be":
+	case "aarch64", "arm64":
 		p.GOARCH = "arm64"
+	case "armv8b", "aarch64_be":
+		// Big-endian ARM: Go's arm64 build is little-endian only.
+		return p, fmt.Errorf("%w: no collector is built for big-endian ARM (%s); the arm64 build is little-endian only", ErrUnsupported, p.Machine)
 	case "armv6l", "armv7l", "armv8l", "armhf", "i386", "i486", "i586", "i686", "riscv64", "ppc64le", "s390x":
 		// Not built: nav reads these hosts over plain SSH.
 		return p, fmt.Errorf("%w: no collector is built for %s (only amd64 and arm64)", ErrUnsupported, p.Machine)
@@ -164,10 +169,18 @@ func Run(ctx context.Context, tr transport.Transport, o Options, tasks []protoco
 	}
 	s := script{build: b, plat: plat, dir: o.Dir, request: string(reqJSON), timeout: timeout, nice: nice}
 
+	// The answer is held in memory here: cap it at twice what the
+	// collector may print, so a hostile target cannot exhaust this machine.
+	maxOut := o.Limits.MaxOutputMB
+	if maxOut <= 0 {
+		maxOut = 32
+	}
+	runCtx := transport.WithOutputLimit(ctx, int64(2*maxOut+1)<<20)
+
 	var out transport.Result
 	var dir string
 	if !o.AsRoot {
-		out, err = in.RunInput(ctx, shWrap(s.user(true)), b.Gzipped)
+		out, err = in.RunInput(runCtx, shWrap(s.user(true)), b.Gzipped)
 	} else {
 		// Upload as the login user, then let root copy, check and run it.
 		prep, perr := in.RunInput(ctx, shWrap(s.user(false)), b.Gzipped)
@@ -178,13 +191,13 @@ func Run(ctx context.Context, tr transport.Transport, o Options, tasks []protoco
 			return nil, scriptError(prep)
 		}
 		dir = strings.TrimPrefix(strings.TrimSpace(lastLine(prep.Stdout)), "dir=")
-		if !strings.Contains(dir, "/nav-collector.") {
-			return nil, fmt.Errorf("collector: upload printed %q", prep.Stdout)
+		if !uploadDir(dir) {
+			return nil, fmt.Errorf("collector: upload printed %q, not a directory made by mktemp", prep.Stdout)
 		}
 		cmd := shWrap(s.root(dir))
 		// Never twice: a re-run would start a second root collector, or
 		// find the upload already removed by the first.
-		once := transport.WithoutRetry(ctx)
+		once := transport.WithoutRetry(runCtx)
 		if p, ok := tr.(transport.Privileged); ok {
 			out, err = p.RunPrivileged(once, cmd)
 		} else {
@@ -210,6 +223,25 @@ func Run(ctx context.Context, tr transport.Transport, o Options, tasks []protoco
 		return nil, fmt.Errorf("collector: response speaks %q, nav %q", resp.Proto, protocol.Version)
 	}
 	return &Result{Response: &resp, Platform: plat, Build: b, Duration: time.Since(start), Dir: dir}, nil
+}
+
+// uploadDirRE is the shape of the directory the login user's script
+// made: an absolute path of plain names whose last is mktemp's
+// nav-collector.XXXXXX. Root removes it, so nothing else will do.
+var uploadDirRE = regexp.MustCompile(`^(/[A-Za-z0-9._+@:-]+)*/nav-collector\.[A-Za-z0-9]{6}$`)
+
+// uploadDir reports whether dir is a directory root may take the upload
+// from and remove.
+func uploadDir(dir string) bool {
+	if !uploadDirRE.MatchString(dir) || path.Clean(dir) != dir {
+		return false
+	}
+	for _, e := range strings.Split(dir, "/") {
+		if e == "." || e == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func lastLine(s string) string {
@@ -257,12 +289,13 @@ type script struct {
 // pick finds a private directory where programs may run: it makes one
 // under each candidate and runs a two-line script there, which catches
 // noexec mounts and exec policies alike. It also removes this user's
-// leftovers older than an hour.
+// leftovers older than an hour: directories named exactly as mktemp makes
+// them, nothing else.
 func pickFunc(candidates string) string {
 	return `pick() {
   for d in ` + candidates + `; do
     [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
-    find "$d" -maxdepth 1 -name 'nav-collector.*' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null
+    find "$d" -mindepth 1 -maxdepth 1 -type d -name 'nav-collector.??????' -user "$(id -u)" -mmin +60 -exec rm -rf {} + 2>/dev/null
     w=$(mktemp -d "$d/nav-collector.XXXXXX" 2>/dev/null) || continue
     if printf '#!/bin/sh\nexit 0\n' > "$w/t" && chmod 700 "$w/t" && "$w/t" 2>/dev/null; then rm -f "$w/t"; echo "$w"; return 0; fi
     rm -rf "$w"
@@ -286,8 +319,8 @@ func (s script) runLine(dir string) string {
 }
 
 // user uploads as the login user. With run it also runs the collector and
-// removes everything; without, it leaves the upload for root and prints
-// dir=<path>.
+// removes everything; without, it leaves only the binary for root and
+// prints dir=<path>.
 func (s script) user(run bool) string {
 	cands := `"${XDG_RUNTIME_DIR:-}" /dev/shm "${TMPDIR:-/tmp}" /var/tmp "$HOME/.cache"`
 	if s.dir != "" {
@@ -299,7 +332,10 @@ func (s script) user(run bool) string {
 	b.WriteString("w=$(pick) || { echo 'nav-collector: no writable directory that allows running programs' >&2; exit 97; }\n")
 	b.WriteString("trap 'rm -rf \"$w\"' EXIT HUP INT TERM\n")
 	b.WriteString("gzip -dc > \"$w/c\" || { echo 'nav-collector: upload failed' >&2; exit 98; }\n")
-	b.WriteString("cat > \"$w/req\" <<'NAV_COLLECTOR_REQUEST'\n" + s.request + "\nNAV_COLLECTOR_REQUEST\n")
+	if run {
+		// Root writes its own copy; it never reads one from here.
+		b.WriteString(s.requestFile("$w"))
+	}
 	fmt.Fprintf(&b, "[ \"$(wc -c < \"$w/c\" | tr -d ' ')\" = %d ] || { echo 'nav-collector: upload truncated' >&2; exit 98; }\n", s.build.Size)
 	fmt.Fprintf(&b, "if command -v sha256sum >/dev/null 2>&1; then [ \"$(sha256sum < \"$w/c\" | cut -d' ' -f1)\" = %s ] || { echo 'nav-collector: checksum mismatch' >&2; exit 98; }; fi\n", s.build.SHA256)
 	b.WriteString("chmod 700 \"$w/c\"\n")
@@ -311,16 +347,33 @@ func (s script) user(run bool) string {
 	return b.String()
 }
 
-// root copies the user's upload in src into a root-owned directory, checks
-// its hash as root and runs it; both directories go on exit.
+// requestFile writes the request to dir/req. The JSON is one line, so the
+// quoted heredoc passes it through untouched.
+func (s script) requestFile(dir string) string {
+	return "cat > \"" + dir + "/req\" <<'NAV_COLLECTOR_REQUEST' || exit 98\n" + s.request + "\nNAV_COLLECTOR_REQUEST\n"
+}
+
+// mktempName matches the last element of mktemp's nav-collector.XXXXXX.
+const mktempName = "nav-collector.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]"
+
+// root takes only the binary from the user's upload in src: it copies it
+// into a root-owned directory, checks its size and hash as root, and runs
+// it with the request this script carries, never one the login user left.
+// It refuses an src not shaped like the user script's mktemp directory
+// before it removes anything; both directories go on exit.
 func (s script) root(src string) string {
 	var b strings.Builder
-	b.WriteString("set -u\numask 077\nsrc=" + shellQuote(src) + "\n")
-	b.WriteString("case \"$src\" in */nav-collector.*) ;; *) echo 'nav-collector: bad upload path' >&2; exit 96;; esac\n")
+	b.WriteString("set -u\numask 077\nLC_ALL=C\nexport LC_ALL\nsrc=" + shellQuote(src) + "\n")
+	b.WriteString("bad() { echo 'nav-collector: bad upload path' >&2; exit 96; }\n")
+	b.WriteString("case \"$src\" in *[!A-Za-z0-9._/+@:-]*|*/./*|*/../*|*//*) bad;; /" + mktempName + "|/*/" + mktempName + ") ;; *) bad;; esac\n")
+	b.WriteString("[ -d \"$src\" ] && [ ! -L \"$src\" ] || bad\n")
 	b.WriteString(pickFunc(`/run /root /var/tmp /tmp`))
 	b.WriteString("w=$(pick) || { rm -rf \"$src\"; echo 'nav-collector: no root directory that allows running programs' >&2; exit 97; }\n")
 	b.WriteString("trap 'rm -rf \"$w\" \"$src\"' EXIT HUP INT TERM\n")
-	b.WriteString("cp \"$src/c\" \"$w/c\" && cp \"$src/req\" \"$w/req\" && chown 0:0 \"$w/c\" \"$w/req\" && chmod 500 \"$w/c\" || exit 98\n")
+	b.WriteString("[ -f \"$src/c\" ] && [ ! -L \"$src/c\" ] || { echo 'nav-collector: upload is not a plain file' >&2; exit 98; }\n")
+	b.WriteString("cp \"$src/c\" \"$w/c\" && chown 0:0 \"$w/c\" && chmod 500 \"$w/c\" || exit 98\n")
+	b.WriteString(s.requestFile("$w"))
+	fmt.Fprintf(&b, "[ \"$(wc -c < \"$w/c\" | tr -d ' ')\" = %d ] || { echo 'nav-collector: upload truncated' >&2; exit 98; }\n", s.build.Size)
 	b.WriteString("command -v sha256sum >/dev/null 2>&1 || { echo 'nav-collector: no sha256sum, and root will not run a file it cannot check' >&2; exit 98; }\n")
 	fmt.Fprintf(&b, "[ \"$(sha256sum < \"$w/c\" | cut -d' ' -f1)\" = %s ] || { echo 'nav-collector: checksum mismatch' >&2; exit 98; }\n", s.build.SHA256)
 	b.WriteString(s.runLine("$w") + "\nexit $?\n")

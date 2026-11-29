@@ -217,14 +217,9 @@ func (e exec) run(ctx context.Context, cmd string, root bool) (string, error) {
 		return "", err
 	}
 	if res.ExitCode != 0 {
-		msg := strings.TrimSpace(res.Stderr)
-		if msg == "" {
-			msg = strings.TrimSpace(res.Stdout)
-		}
-		if i := strings.IndexByte(msg, '\n'); i > 0 {
-			msg = msg[:i]
-		}
-		return "", fmt.Errorf("exit %d: %s", res.ExitCode, msg)
+		// The output rides on the error: a reader may still use it (an
+		// inspect that lost a container mid-read); others ignore it.
+		return "", &container.ExitError{Code: res.ExitCode, Stdout: res.Stdout, Stderr: res.Stderr}
 	}
 	return res.Stdout, nil
 }
