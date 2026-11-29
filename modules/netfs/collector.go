@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -179,7 +179,8 @@ func (h *host) readPaths(want []string) []string {
 	down := netfs.Unanswered(h.events)
 	var out []string
 	for _, p := range want {
-		if !strings.HasPrefix(p, "/") || filepath.Clean(p) != p {
+		// Target paths are POSIX whatever this machine is: path, not filepath.
+		if !strings.HasPrefix(p, "/") || path.Clean(p) != p {
 			h.readRefused = append(h.readRefused, p+": not a clean absolute path")
 			continue
 		}

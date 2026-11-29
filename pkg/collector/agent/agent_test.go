@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -79,6 +80,7 @@ func TestRunUnknownKindAndDeadline(t *testing.T) {
 }
 
 func TestReadMounts(t *testing.T) {
+	linuxPaths(t)
 	root := t.TempDir()
 	// PID 1 and 2 share the host namespace (a hard link keeps the inode);
 	// 300 and 301 share a container's; 400 has one with no network mounts.
@@ -119,6 +121,7 @@ func TestReadMounts(t *testing.T) {
 }
 
 func TestStatfsProbe(t *testing.T) {
+	linuxPaths(t)
 	dir := t.TempDir()
 	got := readStatfs([]string{dir, "relative", filepath.Join(dir, "missing")}, 2000)
 	if !got[dir].OK || got["relative"].Error == "" || got[filepath.Join(dir, "missing")].OK {
@@ -127,6 +130,7 @@ func TestStatfsProbe(t *testing.T) {
 }
 
 func TestReadProbe(t *testing.T) {
+	linuxPaths(t)
 	dir := t.TempDir()
 	p := filepath.Join(dir, "probe")
 	if err := os.WriteFile(p, make([]byte, 3<<20), 0o644); err != nil {
@@ -141,5 +145,14 @@ func TestReadProbe(t *testing.T) {
 	}
 	if b, err := os.ReadFile(p); err != nil || len(b) != 3<<20 {
 		t.Error("the probe changed the file")
+	}
+}
+
+// linuxPaths skips tests of collector tasks that take absolute POSIX
+// paths: the collector runs on Linux only.
+func linuxPaths(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the collector reads POSIX paths on Linux targets")
 	}
 }

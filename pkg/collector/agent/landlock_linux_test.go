@@ -22,7 +22,9 @@ func TestLockdown(t *testing.T) {
 	cmd.Env = append(os.Environ(), "NAV_LANDLOCK_CHILD="+dir)
 	out, err := cmd.CombinedOutput()
 	s := string(out)
-	if strings.Contains(s, "landlock unavailable") {
+	// AllThreadsSyscall needs a build without cgo, as the collector is;
+	// go test -race uses cgo.
+	if strings.Contains(s, "landlock unavailable") || strings.Contains(s, "operation not supported") {
 		t.Skip(s)
 	}
 	if err != nil {
