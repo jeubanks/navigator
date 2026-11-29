@@ -106,6 +106,8 @@ access:
       # netfs_probe_reachability: true   # TCP connect to each server's port (bash /dev/tcp)
       # nfs_probe_timeout_s: 2
       # netfs_ignore_mounts: ["/mnt/scratch*"]   # mount point patterns to leave out
+      # netfs_probe_mounts: []       # mounts nav may statfs through the collector (opt-in: on a hung
+      #                              # mount the collector stays behind until the server answers)
       # nfs_export_max_prefix: 24    # rw or no_root_squash exports wider than this warn or fail
       # smb_require_seal: false      # warn on SMB mounts without seal (encryption)
       # samba_require_encrypt_shares: []   # Samba shares that must have smb encrypt = required

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeubanks/navigator/pkg/collector/protocol"
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
 	"github.com/jeubanks/navigator/pkg/netfs"
@@ -81,6 +82,45 @@ func CmdReach(eps []endpoint, timeoutS int) string {
 	return strings.TrimSpace(b.String())
 }
 
+// CmdRPCPing sends an ONC RPC NULL call (procedure 0, which does nothing)
+// for NFS version vers to each endpoint over TCP and prints
+// "addr port <reply hex>". bash's printf writes the 44-byte call; the
+// first 28 bytes of the reply say whether the NFS service answered.
+func CmdRPCPing(eps []endpoint, vers []int, timeoutS int) string {
+	var b strings.Builder
+	b.WriteString("command -v bash >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && command -v od >/dev/null 2>&1 || { echo 'noprobe'; exit 0; }; ")
+	for i, e := range eps {
+		call := `\200\000\000\050\000\000\000\001\000\000\000\000\000\000\000\002\000\001\206\243\000\000\000\00` +
+			strconv.Itoa(vers[i]) + strings.Repeat(`\000`, 20)
+		fmt.Fprintf(&b, `r=$(timeout %d bash -c 'exec 3<>/dev/tcp/%s/%d || exit 2; printf "%s" >&3; head -c 28 <&3 | od -An -tx1' 2>/dev/null | tr -d ' \n'); echo "%s %d ${r:-none}"; `,
+			timeoutS, e.addr, e.port, call, e.addr, e.port)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// rpcVerdict reads a NULL reply: ok, a version the server does not serve,
+// or no usable answer.
+func rpcVerdict(hex string) string {
+	if len(hex) < 56 {
+		return "no answer"
+	}
+	switch {
+	case hex[16:24] != "00000001":
+		return "not an RPC reply"
+	case hex[24:32] != "00000000":
+		return "call denied"
+	}
+	switch hex[48:56] {
+	case "00000000":
+		return "ok"
+	case "00000001":
+		return "NFS not served on this port"
+	case "00000002":
+		return "this NFS version is not served"
+	}
+	return "error " + hex[48:56]
+}
+
 // Defaults for the checks; vars override them.
 const (
 	defaultSampleS     = 5
@@ -103,11 +143,15 @@ type host struct {
 	events      []netfs.Event
 	units       map[string]unit
 	reach       map[string]reachResult // "addr:port"
+	rpc         map[string]string      // "addr:port" -> rpcVerdict
 	unavailable map[string]string
 	server      *server
 	fsWarn      float64
 	fsFail      float64
 	x           exec
+	uid         int // -1 unknown
+	collector   collectorRun
+	statfs      map[string]protocol.Statfs
 	hostAddrs   []string
 	fqdn        string
 	clock       int64
@@ -166,7 +210,8 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	}
 	vars := env.Target.Vars
 	x := exec{tr: tr, sudo: boolVar(vars, "sudo", false) || env.Target.BecomeCredentials != ""}
-	h := &host{units: map[string]unit{}, unavailable: map[string]string{}, reach: map[string]reachResult{}, x: x}
+	h := &host{units: map[string]unit{}, unavailable: map[string]string{}, reach: map[string]reachResult{}, x: x, uid: -1}
+	h.readHostID(ctx, x)
 
 	mi, err := x.out(ctx, CmdMountinfo)
 	if err != nil {
@@ -216,7 +261,9 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 		h.readSMB(ctx, x, network)
 	}
 	if len(h.mounts) == 0 && len(h.fstab) == 0 {
-		if checks && len(h.smb.mounts) > 0 && boolVar(vars, "netfs_probe_reachability", true) {
+		h.readKlog(ctx, x)
+		h.runCollector(ctx, env, x, checks)
+		if checks && len(h.smb.mounts)+len(h.mounts) > 0 && boolVar(vars, "netfs_probe_reachability", true) {
 			h.probe(ctx, x, intVar(vars, "nfs_probe_timeout_s", defaultProbeTimeoS))
 		}
 		return h, nil
@@ -238,7 +285,7 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 				h.sample = map[string]*netfs.MountStats{}
 				for mp, s := range later {
 					if e, ok := now[mp]; ok {
-						h.sample[mp] = s.Sub(e, float64(h.sampleSecs))
+						h.sample[mp] = s.Sub(e, float64(h.sampleSecs)) // host mounts: key is the mount point
 					}
 				}
 				now = later
@@ -254,6 +301,7 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	}
 
 	h.readKlog(ctx, x)
+	h.runCollector(ctx, env, x, checks)
 
 	if checks && boolVar(vars, "netfs_probe_reachability", true) {
 		h.probe(ctx, x, intVar(vars, "nfs_probe_timeout_s", defaultProbeTimeoS))
@@ -328,6 +376,39 @@ func (h *host) probe(ctx context.Context, x exec, timeoutS int) {
 		}
 		ms, _ := strconv.ParseInt(f[3], 10, 64)
 		h.reach[f[0]+":"+f[1]] = reachResult{OK: f[2] == "ok", MS: ms}
+	}
+	// NFS endpoints that connect also get an RPC NULL call, in the
+	// highest NFS version their mounts use.
+	var rpcEps []endpoint
+	var vers []int
+	for _, e := range eps {
+		if !h.reach[e.addr+":"+strconv.Itoa(e.port)].OK {
+			continue
+		}
+		v := 0
+		for _, m := range h.mounts {
+			if m.Address() == e.addr && m.Port() == e.port {
+				if n, _ := strconv.Atoi(strings.SplitN(m.Version, ".", 2)[0]); n > v {
+					v = n
+				}
+			}
+		}
+		if v == 3 || v == 4 {
+			rpcEps, vers = append(rpcEps, e), append(vers, v)
+		}
+	}
+	if len(rpcEps) == 0 {
+		return
+	}
+	out, err = x.out(ctx, CmdRPCPing(rpcEps, vers, timeoutS))
+	if err != nil || strings.TrimSpace(out) == "noprobe" {
+		return
+	}
+	h.rpc = map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if f := strings.Fields(line); len(f) == 3 {
+			h.rpc[f[0]+":"+f[1]] = rpcVerdict(f[2])
+		}
 	}
 }
 
@@ -413,6 +494,9 @@ func (*Module) Collect(ctx context.Context, env *module.Env) (*module.Facts, err
 		}
 		data["nfs_server"] = srv
 	}
+	if h.collector.Ran || h.collector.Error != "" {
+		data["collector"] = toAny(h.collector)
+	}
 	if len(h.unavailable) > 0 {
 		data["unavailable"] = toAny(h.unavailable)
 	}
@@ -454,7 +538,9 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	if samba {
 		out = append(out, h.server.samba.checks(vars, h)...)
 	}
-	h.readHostID(ctx, h.x)
+	if len(h.statfs) > 0 {
+		out = append(out, h.checkStatProbe(floatVar(vars, "nfs_rtt_warn_ms", defaultRTTWarnMS)))
+	}
 	var latency module.CheckResult
 	for _, r := range out {
 		if r.ID == "nfs.latency" {
@@ -516,7 +602,11 @@ func skip(id, msg string) module.CheckResult {
 func (h *host) checkMounts() module.CheckResult {
 	var parts []string
 	for _, m := range h.mounts {
-		parts = append(parts, fmt.Sprintf("%s (%s v%s)", m.MountPoint, m.Source, m.Version))
+		part := fmt.Sprintf("%s (%s v%s)", m.Label(), m.Source, m.Version)
+		if len(m.UsedBy) > 0 {
+			part += ", also seen by " + strings.Join(m.UsedBy, ", ")
+		}
+		parts = append(parts, part)
 	}
 	v := newVerdict()
 	for k, why := range h.unavailable {
@@ -578,14 +668,14 @@ func (h *host) checkRetrans(pct float64) module.CheckResult {
 		if m.Stats == nil {
 			continue
 		}
-		if d := h.sample[m.MountPoint]; d != nil {
+		if d := h.sample[m.Key()]; d != nil {
 			if t := d.Totals(); t.Ops >= minOpsInSample && t.Transmissions > t.Ops && 100*float64(t.Retrans())/float64(t.Ops) > pct {
-				v.add(module.StatusWarn, "%s: %d retransmissions for %d calls in the last %ds", m.MountPoint, t.Retrans(), t.Ops, h.sampleSecs)
+				v.add(module.StatusWarn, "%s: %d retransmissions for %d calls in the last %ds", m.Label(), t.Retrans(), t.Ops, h.sampleSecs)
 				continue
 			}
 		}
 		if t := m.Stats.Totals(); t.Ops >= minOpsForAverage && 100*float64(t.Retrans())/float64(t.Ops) > pct {
-			v.add(module.StatusWarn, "%s: %.1f%% of calls retransmitted since it was mounted (%d of %d)", m.MountPoint, 100*float64(t.Retrans())/float64(t.Ops), t.Retrans(), t.Ops)
+			v.add(module.StatusWarn, "%s: %.1f%% of calls retransmitted since it was mounted (%d of %d)", m.Label(), 100*float64(t.Retrans())/float64(t.Ops), t.Retrans(), t.Ops)
 		}
 	}
 	return v.result("nfs.retrans", fmt.Sprintf("retransmissions under %.1f%% of calls", pct))
@@ -600,13 +690,13 @@ func (h *host) checkLatency(warnMS float64) module.CheckResult {
 		if m.Stats == nil {
 			continue
 		}
-		d := h.sample[m.MountPoint]
+		d := h.sample[m.Key()]
 		for _, op := range latencyOps {
 			if d != nil {
 				if o := d.Ops[op]; o.Ops >= minOpsInSample {
 					checked = true
 					if o.AvgRTT() > warnMS || o.AvgExecute() > 2*warnMS {
-						v.add(module.StatusWarn, "%s %s: %.1f ms round trip, %.1f ms in total over the last %ds (%d calls)%s", m.MountPoint, op, o.AvgRTT(), o.AvgExecute(), h.sampleSecs, o.Ops, queueNote(o))
+						v.add(module.StatusWarn, "%s %s: %.1f ms round trip, %.1f ms in total over the last %ds (%d calls)%s", m.Label(), op, o.AvgRTT(), o.AvgExecute(), h.sampleSecs, o.Ops, queueNote(o))
 					}
 					continue
 				}
@@ -614,7 +704,7 @@ func (h *host) checkLatency(warnMS float64) module.CheckResult {
 			if o := m.Stats.Ops[op]; o.Ops >= minOpsForAverage {
 				checked = true
 				if o.AvgRTT() > warnMS {
-					v.add(module.StatusWarn, "%s %s: %.1f ms round trip on average since it was mounted (%d calls)%s", m.MountPoint, op, o.AvgRTT(), o.Ops, queueNote(o))
+					v.add(module.StatusWarn, "%s %s: %.1f ms round trip on average since it was mounted (%d calls)%s", m.Label(), op, o.AvgRTT(), o.Ops, queueNote(o))
 				}
 			}
 		}
@@ -637,9 +727,9 @@ func queueNote(o netfs.OpStat) string {
 func (h *host) checkBacklog() module.CheckResult {
 	v := newVerdict()
 	for _, m := range h.mounts {
-		if d := h.sample[m.MountPoint]; d != nil && d.Xprt.Sends >= minOpsInSample {
+		if d := h.sample[m.Key()]; d != nil && d.Xprt.Sends >= minOpsInSample {
 			if b := float64(d.Xprt.BacklogSum) / float64(d.Xprt.Sends); b >= 1 {
-				v.add(module.StatusWarn, "%s: on average %.1f requests waited for a transport slot in the last %ds", m.MountPoint, b, h.sampleSecs)
+				v.add(module.StatusWarn, "%s: on average %.1f requests waited for a transport slot in the last %ds", m.Label(), b, h.sampleSecs)
 			}
 		}
 	}
@@ -668,7 +758,7 @@ func (h *host) checkStale() module.CheckResult {
 func (h *host) checkOptions() module.CheckResult {
 	v := newVerdict()
 	for _, m := range h.mounts {
-		mp := m.MountPoint
+		mp := m.Label()
 		if m.Proto == "udp" {
 			v.add(module.StatusFail, "%s uses UDP: on fast links fragment IDs wrap and data is corrupted silently; use proto=tcp", mp)
 		}
@@ -704,8 +794,11 @@ func fstabCheck(id, kind string, mounts []netfs.Mount, fstab []netfs.FstabEntry)
 	v := newVerdict()
 	mounted := map[string]bool{}
 	for _, m := range mounts {
+		if m.Namespace != "" {
+			continue // mounted inside a container or service, not from fstab
+		}
 		mounted[m.MountPoint] = true
-		if !m.InFstab {
+		if !m.InFstab && m.Volume == "" {
 			v.add(module.StatusWarn, "%s (%s) is mounted but not in /etc/fstab, so it is gone after a reboot (unless a systemd unit or automounter mounts it)", m.MountPoint, m.Source)
 		}
 	}
@@ -736,7 +829,7 @@ func (h *host) checkLocking() module.CheckResult {
 			continue
 		}
 		if statd.active != "active" {
-			v.add(module.StatusFail, "%s is NFSv3 with network locking but rpc-statd is %s: locks fail or hang", m.MountPoint, orUnknown(statd.active))
+			v.add(module.StatusFail, "%s is NFSv3 with network locking but rpc-statd is %s: locks fail or hang", m.Label(), orUnknown(statd.active))
 		}
 	}
 	return v.result("nfs.locking", "NFSv3 locking has its helpers (or no NFSv3 mounts)")
@@ -765,9 +858,14 @@ func (h *host) checkReachable() module.CheckResult {
 		if i := strings.LastIndex(k, ":"); i > 0 {
 			addr = k[:i]
 		}
-		if !r.OK {
+		switch rv, probed := h.rpc[k]; {
+		case !r.OK:
 			v.add(module.StatusFail, "TCP connect to %s failed%s", k, onMounts(h.mountsOf(addr)))
-		} else {
+		case probed && rv != "ok":
+			v.add(module.StatusFail, "%s accepts connections but its NFS RPC NULL call got: %s%s", k, rv, onMounts(h.mountsOf(addr)))
+		case probed:
+			ok = append(ok, fmt.Sprintf("%s in %d ms (NFS answers RPC)", k, r.MS))
+		default:
 			ok = append(ok, fmt.Sprintf("%s in %d ms", k, r.MS))
 		}
 	}

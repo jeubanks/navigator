@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jeubanks/navigator/pkg/collector/protocol"
@@ -74,5 +75,53 @@ func TestRunUnknownKindAndDeadline(t *testing.T) {
 	resp = Run(ctx, FS(t.TempDir()), req, protocol.Build{})
 	if !resp.Truncated || len(resp.Results) != 1 {
 		t.Errorf("cancelled run = %+v", resp)
+	}
+}
+
+func TestReadMounts(t *testing.T) {
+	root := t.TempDir()
+	// PID 1 and 2 share the host namespace (a hard link keeps the inode);
+	// 300 and 301 share a container's; 400 has one with no network mounts.
+	write(t, root, "/proc/1/ns/mnt", "host")
+	if err := os.MkdirAll(filepath.Join(root, "proc/self/ns"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := func(from, to string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, to)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
+			t.Skip("hard links unavailable:", err)
+		}
+	}
+	link("/proc/1/ns/mnt", "/proc/self/ns/mnt")
+	link("/proc/1/ns/mnt", "/proc/2/ns/mnt")
+	write(t, root, "/proc/300/ns/mnt", "container")
+	link("/proc/300/ns/mnt", "/proc/301/ns/mnt")
+	write(t, root, "/proc/400/ns/mnt", "empty")
+	write(t, root, "/proc/300/mountinfo", "1 0 253:0 / / rw - xfs /dev/root rw\n"+
+		"50 1 0:78 / /data rw - nfs4 nas:/data rw,vers=4.2,addr=10.0.0.5\n")
+	write(t, root, "/proc/300/mountstats", "device /dev/root mounted on / with fstype xfs\n"+
+		"device nas:/data mounted on /data with fstype nfs4 statvers=1.1\n\tage:\t5\n")
+	write(t, root, "/proc/300/comm", "nginx\n")
+	write(t, root, "/proc/300/cgroup", "0::/system.slice/docker-015d74948fe0abc.scope\n")
+	write(t, root, "/proc/400/mountinfo", "1 0 253:0 / / rw - xfs /dev/root rw\n")
+	res := readMounts(context.Background(), FS(root), 0)
+	if res.Scanned != 5 || len(res.Namespaces) != 1 {
+		t.Fatalf("res = %+v", res)
+	}
+	ns := res.Namespaces[0]
+	if len(ns.PIDs) != 2 || ns.PIDs[0] != 300 || ns.Comm != "nginx" || !strings.Contains(ns.Mountinfo, "nas:/data") ||
+		strings.Contains(ns.Mountinfo, "xfs") || !strings.Contains(ns.Stats, "age:") || strings.Contains(ns.Stats, "/dev/root") {
+		t.Errorf("ns = %+v", ns)
+	}
+}
+
+func TestStatfsProbe(t *testing.T) {
+	dir := t.TempDir()
+	got := readStatfs([]string{dir, "relative", filepath.Join(dir, "missing")}, 2000)
+	if !got[dir].OK || got["relative"].Error == "" || got[filepath.Join(dir, "missing")].OK {
+		t.Errorf("statfs = %+v", got)
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 // CmdHostID gives what joins need to recognise this host from others:
 // its addresses, names and clock.
-const CmdHostID = `echo "addrs=$(hostname -I 2>/dev/null)"; echo "fqdn=$(hostname -f 2>/dev/null)"; echo "now=$(date +%s)"`
+const CmdHostID = `echo "addrs=$(hostname -I 2>/dev/null)"; echo "fqdn=$(hostname -f 2>/dev/null)"; echo "now=$(date +%s)"; echo "uid=$(id -u)"`
 
 // joinKey is the Details key where a target's netfs results carry what the
 // cross-target checks need.
@@ -67,6 +67,10 @@ func (h *host) readHostID(ctx context.Context, x exec) {
 			h.fqdn = v
 		case "now":
 			h.clock, _ = strconv.ParseInt(v, 10, 64)
+		case "uid":
+			if n, err := strconv.Atoi(v); err == nil {
+				h.uid = n
+			}
 		}
 	}
 }

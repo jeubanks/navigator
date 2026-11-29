@@ -38,10 +38,19 @@ const (
 	KindNetns = "netns"
 	// KindCgroup reads each PID's cgroup v2 memory and pids accounting.
 	KindCgroup = "cgroup"
+	// KindMounts finds every mount namespace other than the collector's
+	// own and returns the network file systems mounted in each, with
+	// mountstats read twice SampleS apart. It reads /proc only.
+	KindMounts = "mounts"
+	// KindStatfs calls statfs on each of Paths on its own thread and gives
+	// up after TimeoutMS. A path on a hung mount blocks its thread for
+	// good, so the collector may stay behind in uninterruptible sleep
+	// until the server returns: nav asks for it only when told to.
+	KindStatfs = "statfs"
 )
 
 // Kinds are the task kinds this protocol version defines.
-var Kinds = []string{KindNetns, KindCgroup}
+var Kinds = []string{KindNetns, KindCgroup, KindMounts, KindStatfs}
 
 // Exit codes of the collector and of the scripts that run it.
 const (
@@ -71,9 +80,12 @@ type Limits struct {
 
 // Task is one piece of work.
 type Task struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	PIDs []int  `json:"pids,omitempty"`
+	ID        string   `json:"id"`
+	Kind      string   `json:"kind"`
+	PIDs      []int    `json:"pids,omitempty"`
+	Paths     []string `json:"paths,omitempty"`
+	SampleS   int      `json:"sample_s,omitempty"`
+	TimeoutMS int      `json:"timeout_ms,omitempty"`
 }
 
 // Response is the collector's answer.
@@ -158,4 +170,36 @@ type Cgroup struct {
 	// PressureSome10 is memory PSI "some" avg10, in percent.
 	PressureSome10 float64 `json:"pressure_some_avg10,omitempty"`
 	Error          string  `json:"error,omitempty"`
+}
+
+// MountsResult lists the other mount namespaces and their network mounts.
+type MountsResult struct {
+	HostInode  uint64    `json:"host_inode"`
+	Namespaces []MountNS `json:"namespaces"`
+	Scanned    int       `json:"scanned"` // processes looked at
+}
+
+// MountNS is one mount namespace with network file systems in it.
+type MountNS struct {
+	Inode  uint64 `json:"inode"`
+	PIDs   []int  `json:"pids"` // up to 5
+	Comm   string `json:"comm,omitempty"`
+	Cgroup string `json:"cgroup,omitempty"`
+	// Mountinfo holds only the network mount lines of /proc/<pid>/mountinfo.
+	Mountinfo string `json:"mountinfo"`
+	// Stats and Stats2 are the mountstats blocks of those mounts, read
+	// twice SampleS apart (Stats2 empty without a sample).
+	Stats  string `json:"stats,omitempty"`
+	Stats2 string `json:"stats2,omitempty"`
+}
+
+// StatfsResult maps a path to its probe.
+type StatfsResult map[string]Statfs
+
+// Statfs is one probe of a mounted file system.
+type Statfs struct {
+	OK    bool   `json:"ok"`
+	MS    int64  `json:"ms"`
+	Hung  bool   `json:"hung,omitempty"`
+	Error string `json:"error,omitempty"`
 }

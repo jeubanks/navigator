@@ -45,6 +45,10 @@ func Run(ctx context.Context, fs FS, req protocol.Request, build protocol.Build)
 			data = readNetns(ctx, fs, t.PIDs, workers)
 		case protocol.KindCgroup:
 			data = readCgroups(fs, t.PIDs)
+		case protocol.KindMounts:
+			data = readMounts(ctx, fs, t.SampleS)
+		case protocol.KindStatfs:
+			data = readStatfs(t.Paths, t.TimeoutMS)
 		default:
 			err = fmt.Errorf("unknown task kind %q", t.Kind)
 		}

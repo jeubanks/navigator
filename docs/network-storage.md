@@ -1,10 +1,10 @@
 # NFS and SMB diagnostics
 
 Status: phases S1 (safe NFS client), S2 (NFS server), S3 (SMB and
-Samba) and S4 (across targets) are built; see
+Samba), S4 (across targets) and S5 (collector tasks) are built; see
 [What S1 built](#what-s1-built), [What S2 built](#what-s2-built),
-[What S3 built](#what-s3-built) and [What S4 built](#what-s4-built).
-S5 and S6 are design.
+[What S3 built](#what-s3-built), [What S4 built](#what-s4-built) and
+[What S5 built](#what-s5-built). S6 is design.
 
 Network file systems fail in ways that look like something else: an
 application hangs, a backup is slow, files show up owned by `nobody`, a
@@ -516,6 +516,48 @@ controller.
   ID-mapping domains, a missing share, 400 s of clock skew, a 1500 hop
   between two 9000 hosts, and two slow clients on a starved server).
 
+## What S5 built
+
+- **Shared collector settings.** `collector.PlanFor` reads
+  `collector_push` and the other `collector_*` vars (and the project's
+  deny policy) for any module; the container and netfs modules both use
+  it.
+- **`mounts` collector task.** It groups every process by its mount
+  namespace (`/proc/<pid>/ns/mnt`), and for each namespace other than its
+  own returns the network mount lines of `mountinfo`, the matching
+  `mountstats` blocks read twice `netfs_sample_s` apart inside the
+  collector (one round trip), the first process's name and its cgroup. It
+  reads `/proc` only. nav then uses the superblock's `major:minor` to tell
+  a mount another namespace shares with the host (a container's bind or
+  volume: noted as `also seen by container <id> at /data`, containers only,
+  because services with private mounts copy the whole host tree) from a
+  mount only that namespace has, which joins the NFS or SMB checks under
+  its own label, `/mnt/x (in container <id>)` or `(in pid N (comm))`,
+  with its own counters.
+- **Volumes.** A mount whose mount point is a Docker or Podman volume
+  directory is labelled `(volume <name>)`, and `nfs.fstab` no longer asks
+  for it (or for any namespace mount) in fstab.
+- **NULL RPC without the collector.** After a TCP connect succeeds,
+  `nfs.server-reachable` sends an ONC RPC NULL call (program 100003, the
+  mount's NFS major version, procedure 0) with bash's `printf` over
+  `/dev/tcp` and reads the 28-byte reply with `od`. A port that accepts
+  connections but does not answer as NFS, or answers that the version is
+  not served, fails. The collector keeps its rule of opening no network
+  sockets.
+- **Opt-in stat probe.** `netfs_probe_mounts` names mounts the collector
+  may `statfs`, each on its own goroutine with `nfs_probe_timeout_s`;
+  mounts whose server the kernel log shows as not responding are never
+  probed. `netfs.stat-probe` fails a probe that does not return, and says
+  that the collector process then stays in uninterruptible sleep until the
+  server answers: the one exception to leaving nothing behind, which is
+  why it is opt-in.
+- **Verified on navdev** with an NFS-backed Docker volume used by a
+  container and an NFS mount made inside a private mount namespace
+  (`unshare -m`) that the host cannot see: nav found the volume, named the
+  container that mounts it at `/data`, found the hidden mount (and warned
+  that it is `soft` and on NFS 4.1 where the server offers 4.2), and got
+  an RPC answer from the server. Both test setups are removed.
+
 ## Phased plan
 
 | Phase | Scope |
@@ -524,7 +566,7 @@ controller.
 | **S2. NFS server** (built) | exports, etab, nfsd versions, threads and pool stats, services, firewall and SELinux; `nfs.server-running`, `nfs.exports`, `nfs.exports-drift`, `nfs.threads`, `nfs.versions`, `nfs.firewall`, `nfs.export-space`, `nfs.selinux`; `nfs.idmap`, `nfs.kerberos` |
 | **S3. SMB** (built) | CIFS client mounts, DebugData and Stats, credentials files; Samba testparm, smbstatus, winbind and ADS; the `smb.*` and `samba.*` checks |
 | **S4. Across targets** (built) | `netfs.export-match`, `share-match`, `version-match`, `idmap-match`, `clock`, `path-mtu` through the map, `server-load`; report wording that names the switch ports in the path |
-| **S5. Collector tasks** | `mountstats` per container and service mount namespace, in-process sampling, NULL RPC, opt-in stat probes on their own threads; container volumes and (with the Kubernetes phase) PVs |
+| **S5. Collector tasks** (built) | `mountstats` per container and service mount namespace, in-process sampling, NULL RPC, opt-in stat probes on their own threads; container volumes and (with the Kubernetes phase) PVs |
 | **S6. Opt-in performance probes** | read-only throughput test on a named existing file; latency history across saved runs |
 
 S1 should go before more container work, because the `df` fix removes a

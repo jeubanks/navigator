@@ -91,7 +91,9 @@ access, missing or mislabelled share paths, AD trust, firewall and space.
 Across targets it matches each mount with its server: the export or share
 still exists and admits the client, versions, ID-mapping domains, clocks,
 the MTU along the path in the saved map, and servers several clients are
-slow to.
+slow to. With the collector it also finds network mounts inside
+containers and other mount namespaces, names the containers using each
+host mount and volume, and (opt-in) times a statfs on named mounts.
 See
 [docs/network-storage.md](docs/network-storage.md).
 Kubernetes is a registered stub. Apply and reports come later.

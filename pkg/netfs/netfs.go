@@ -10,6 +10,7 @@
 package netfs
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -43,7 +44,41 @@ type Mount struct {
 	Options    map[string]string `json:"options"`
 	InFstab    bool              `json:"in_fstab"`
 	Stats      *MountStats       `json:"stats,omitempty"`
+	// Namespace names the mount namespace for mounts not in the host's
+	// own (a container or a service with private mounts); empty for the
+	// host's.
+	Namespace string `json:"namespace,omitempty"`
+	// Volume is the container volume this mount backs, when its mount
+	// point is a Docker or Podman volume directory.
+	Volume string `json:"volume,omitempty"`
+	// UsedBy lists other namespaces that see this same mount.
+	UsedBy []string `json:"used_by,omitempty"`
+	// Dev is the superblock's major:minor, the same in every namespace
+	// that sees this mount.
+	Dev string `json:"-"`
 }
+
+// Key identifies the mount across namespaces.
+func (m *Mount) Key() string {
+	if m.Namespace == "" {
+		return m.MountPoint
+	}
+	return m.Namespace + ":" + m.MountPoint
+}
+
+// Label is how messages name the mount.
+func (m *Mount) Label() string {
+	s := m.MountPoint
+	switch {
+	case m.Namespace != "":
+		s += " (in " + m.Namespace + ")"
+	case m.Volume != "":
+		s += " (volume " + m.Volume + ")"
+	}
+	return s
+}
+
+var volumeDir = regexp.MustCompile(`/(?:docker|containers/storage)/volumes/([^/]+)/_data$`)
 
 // Opt returns an option's value, and whether it is set.
 func (m *Mount) Opt(k string) (string, bool) {
@@ -125,7 +160,7 @@ func ParseMountinfo(s string) []Mount {
 		if len(pf) < 6 || len(qf) < 3 || !IsNetwork(qf[0]) {
 			continue
 		}
-		m := Mount{Type: qf[0], Source: unescape(qf[1]), MountPoint: unescape(pf[4])}
+		m := Mount{Type: qf[0], Source: unescape(qf[1]), MountPoint: unescape(pf[4]), Dev: pf[2]}
 		m.Options = parseOptions(pf[5])
 		for k, v := range parseOptions(qf[2]) {
 			m.Options[k] = v
@@ -161,6 +196,9 @@ func (m *Mount) fill() {
 	}
 	m.ServerAddr = m.Options["addr"]
 	_, m.ReadOnly = m.Options["ro"]
+	if v := volumeDir.FindStringSubmatch(m.MountPoint); v != nil {
+		m.Volume = v[1]
+	}
 }
 
 // FstabEntry is one /etc/fstab line.

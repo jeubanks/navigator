@@ -3,10 +3,7 @@ package container
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/jeubanks/navigator/internal/version"
 	"github.com/jeubanks/navigator/pkg/collector"
@@ -14,9 +11,8 @@ import (
 	"github.com/jeubanks/navigator/pkg/module"
 )
 
-// PolicyDeny in vars.collector_policy (set by nav from the project's
-// policy) forbids pushing the collector whatever the inventory says.
-const PolicyDeny = "deny"
+// PolicyDeny in vars.collector_policy forbids pushing the collector.
+const PolicyDeny = collector.PolicyDeny
 
 // collectorPlan is how the collector should run for a target, from vars.
 type collectorPlan struct {
@@ -27,41 +23,8 @@ type collectorPlan struct {
 }
 
 func planCollector(env *module.Env, x exec) collectorPlan {
-	vars := env.Target.Vars
-	if strVar(vars, "collector_policy") == PolicyDeny {
-		return collectorPlan{why: "the project's policy denies pushing the collector"}
-	}
-	if !boolVar(vars, "collector_push", false) {
-		return collectorPlan{why: "collector_push is off"}
-	}
-	p := collectorPlan{push: true}
-	switch strings.ToLower(strVar(vars, "collector_run_as")) {
-	case "root":
-		if x.uid != 0 && !x.sudo {
-			return collectorPlan{why: "collector_run_as: root " + errNeedsRoot.Error()}
-		}
-		p.asRoot = x.uid != 0
-	case "user":
-	default: // auto
-		p.asRoot = x.uid != 0 && x.sudo
-	}
-	p.opts = collector.Options{
-		AsRoot:     p.asRoot,
-		Dir:        strVar(vars, "collector_dir"),
-		Timeout:    durationVar(vars, "collector_timeout", 60*time.Second),
-		NavVersion: version.Version,
-		Nice:       intVar(vars, "collector_nice", 19),
-		Limits: protocol.Limits{
-			MaxRSSMB:    intVar(vars, "collector_max_memory_mb", 256),
-			MaxOutputMB: 32,
-			Procs:       intVar(vars, "collector_cpus", 1),
-			Workers:     intVar(vars, "container_workers", 4),
-		},
-	}
-	if version.Version == "dev" {
-		p.opts.NavVersion = "" // dev builds accept dev collectors
-	}
-	return p
+	p := collector.PlanFor(env.Target.Vars, x.uid, x.sudo, version.Version)
+	return collectorPlan{push: p.Push, why: p.Why, asRoot: p.AsRoot, opts: p.Opts}
 }
 
 // collectorRun records one collector run for facts.
@@ -144,26 +107,4 @@ func (h *host) runCollector(ctx context.Context, env *module.Env, x exec) {
 			}
 		}
 	}
-}
-
-func strVar(vars map[string]any, key string) string {
-	if v, ok := vars[key]; ok && v != nil {
-		return fmt.Sprint(v)
-	}
-	return ""
-}
-
-func durationVar(vars map[string]any, key string, def time.Duration) time.Duration {
-	switch v := vars[key].(type) {
-	case string:
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
-		}
-		if n, err := strconv.Atoi(v); err == nil {
-			return time.Duration(n) * time.Second
-		}
-	case int, int64, uint64, float64:
-		return time.Duration(intVar(vars, key, 0)) * time.Second
-	}
-	return def
 }
