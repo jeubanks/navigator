@@ -65,11 +65,45 @@ func TestParseNTPv6(t *testing.T) {
 		record{"date": "nov/28/2026", "time": "18:00:00", "gmt-offset": "+00:00"},
 		at,
 	))
-	if !*st.Synchronized || st.Reference != "192.0.2.1" || *st.OffsetMS != 1.234 || len(st.Configured) != 1 {
+	// last-adjustment is the step last applied, not the current offset.
+	if !*st.Synchronized || st.Reference != "192.0.2.1" || st.OffsetMS != nil || len(st.Configured) != 1 {
 		t.Fatalf("got %+v", st)
 	}
 	if st.Clock == nil || math.Abs(st.Clock.SkewMS-490) > 0.01 {
 		t.Errorf("clock %+v", st.Clock)
+	}
+
+	v6 := func(before, poll string) *timesync.Status {
+		r := record{"enabled": "yes", "primary-ntp": "192.0.2.1", "mode": "unicast",
+			"last-update-from": "192.0.2.1", "last-update-before": before, "last-adjustment": "1ms234us"}
+		if poll != "" {
+			r["poll-interval"] = poll
+		}
+		return parseNTP(ntpSnapshot(r, nil, time.Time{}))
+	}
+	for _, tc := range []struct {
+		before, poll string
+		synced       bool
+	}{
+		{"00:00:12", "", true},
+		{"11m25s970ms", "", true},
+		{"1w2d3h4m5s", "", false},       // last update over a week ago
+		{"1h0m1s", "", false},           // just past the one-hour default
+		{"00:50:00", "15m", true},       // within four polls of 15m
+		{"01:01:00", "15m", false},      // past four polls
+		{"00:05:00", "00:01:00", false}, // past four polls of 1m
+	} {
+		st := v6(tc.before, tc.poll)
+		if *st.Synchronized != tc.synced || len(st.Sources) != 1 || st.Sources[0].Reachable != tc.synced {
+			t.Errorf("last-update-before %q poll %q: synced %v sources %+v, want %v", tc.before, tc.poll, *st.Synchronized, st.Sources, tc.synced)
+		}
+		if !tc.synced && (st.Reference != "" || st.Sources[0].State != timesync.StateUnreachable) {
+			t.Errorf("stale %q: %+v", tc.before, st)
+		}
+	}
+	res := statusOf(timesync.Check("mikrotik", v6("2d00:00:00", ""), timesync.Options{}))
+	if res["mikrotik.ntp"] != module.StatusFail || res["mikrotik.ntp-sources"] != module.StatusFail {
+		t.Errorf("stale checks: %v", res)
 	}
 }
 

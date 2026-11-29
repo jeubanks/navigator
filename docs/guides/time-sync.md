@@ -33,7 +33,8 @@ switch1  mikrotik  routeros  off     -        -          -       -60.3s  fail   
 ## The columns
 
 - **SYNCED**: whether the client says it is synchronized.
-- **OFFSET**: how far the client thinks it is from its time source.
+- **OFFSET**: how far the client thinks it is from its time source;
+  positive means the device is ahead, for every client.
 - **SKEW**: how far the device's clock is from the others, as nav measured
   it. nav reads each clock between two readings of its own, so it knows
   the skew to within half the round trip (the `±` figure), plus half a

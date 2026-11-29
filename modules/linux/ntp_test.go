@@ -74,10 +74,12 @@ Root distance: 26.413ms (max: 5s)
  Packet count: 1053
     Frequency: +14.217ppm
 `, st)
-	if st.Reference != "_gateway (10.0.10.1)" || st.Stratum != 2 || st.Leap != "normal" || *st.OffsetMS != -1.035 || *st.FrequencyPPM != 14.217 {
+	// Stratum 2 is the server's, so the host is at 3; Offset is server
+	// minus local, so -1.035ms means the local clock is 1.035ms ahead.
+	if st.Reference != "_gateway (10.0.10.1)" || st.Stratum != 3 || st.Leap != "normal" || *st.OffsetMS != 1.035 || *st.FrequencyPPM != 14.217 {
 		t.Errorf("got %+v", st)
 	}
-	if len(st.Sources) != 1 || !st.Sources[0].Reachable || st.Sources[0].State != timesync.StateSelected {
+	if len(st.Sources) != 1 || !st.Sources[0].Reachable || st.Sources[0].State != timesync.StateSelected || st.Sources[0].Stratum != 2 || *st.Sources[0].OffsetMS != 1.035 {
 		t.Errorf("sources %+v", st.Sources)
 	}
 }
@@ -92,7 +94,8 @@ reftime=e9f1c3a2.12345678  Sat, Nov 28 2026 20:00:02.071, clock=e9f1c3b0.0000000
 peer=12345, tc=10, mintc=3, offset=-0.234567, frequency=-12.345, sys_jitter=0.123456,
 clk_jitter=0.045, clk_wander=0.002
 `, st)
-	if !*st.Synchronized || st.Stratum != 3 || st.Reference != "192.0.2.1" || *st.OffsetMS != -0.234567 || *st.FrequencyPPM != -12.345 {
+	// ntpq's offset is server minus local: -0.234567 means 0.234567ms ahead.
+	if !*st.Synchronized || st.Stratum != 3 || st.Reference != "192.0.2.1" || *st.OffsetMS != 0.234567 || *st.FrequencyPPM != -12.345 {
 		t.Errorf("rv: %+v", st)
 	}
 	st = &timesync.Status{}
@@ -112,14 +115,39 @@ x192.0.2.4       192.0.2.1        2 u   12   64  377    1.000  250.000   0.100
 	if len(srcs) != 4 {
 		t.Fatalf("peers: %+v", srcs)
 	}
-	if s := srcs[0]; s.State != timesync.StateSelected || !s.Reachable || s.Stratum != 1 || *s.OffsetMS != -0.123 {
+	if s := srcs[0]; s.State != timesync.StateSelected || !s.Reachable || s.Stratum != 1 || *s.OffsetMS != 0.123 {
 		t.Errorf("sys peer %+v", s)
+	}
+	if s := srcs[1]; *s.OffsetMS != -0.201 {
+		t.Errorf("candidate offset %v", *s.OffsetMS)
 	}
 	if s := srcs[2]; s.State != timesync.StateUnreachable || s.Reachable {
 		t.Errorf("unreachable %+v", s)
 	}
 	if srcs[3].State != timesync.StateFalseticker {
 		t.Errorf("falseticker %+v", srcs[3])
+	}
+
+	// Remotes wider than the column wrap: the data is on the next line.
+	wrapped := parseNtpqPeers(`     remote           refid      st t when poll reach   delay   offset  jitter
+==============================================================================
+*2001:db8:10::123
+                 .GPS.            1 u   12   64  377    0.512   -0.104   0.020
++2001:db8:10::124
+                 2001:db8:10::123 2 u   20   64  377    0.611    0.201   0.050
+ 192.0.2.3       .INIT.          16 u    -   64    0    0.000   +0.000   0.000
+`)
+	if len(wrapped) != 3 {
+		t.Fatalf("wrapped peers: %+v", wrapped)
+	}
+	if s := wrapped[0]; s.Address != "2001:db8:10::123" || s.State != timesync.StateSelected || s.Stratum != 1 || *s.OffsetMS != 0.104 {
+		t.Errorf("wrapped sys peer %+v", s)
+	}
+	if s := wrapped[1]; s.Address != "2001:db8:10::124" || s.State != timesync.StateCandidate || s.Stratum != 2 {
+		t.Errorf("wrapped candidate %+v", s)
+	}
+	if wrapped[2].Address != "192.0.2.3" {
+		t.Errorf("after wrapped %+v", wrapped[2])
 	}
 	if got := parseNTPConfLines("server 192.0.2.1 iburst\npool 0.debian.pool.ntp.org iburst\nserver 192.0.2.1\n"); len(got) != 2 || got[1] != "0.debian.pool.ntp.org" {
 		t.Errorf("conf %v", got)

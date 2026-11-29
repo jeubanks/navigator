@@ -195,9 +195,11 @@ See [Time sync](../guides/time-sync.md) for how nav measures clocks.
 
 ### linux.ntp, mikrotik.ntp, snmp.ntp
 **Fails** when no NTP client runs, it is turned off, or it is not
-synchronized (stratum 16, or chrony following its own local clock).
-**Warns** or **fails** on the client's offset (`ntp_offset_warn_ms` 100,
-`ntp_offset_fail_ms` 1000), warns on a stratum above `ntp_max_stratum`
+synchronized (stratum 16, chrony following its own local clock, or a
+RouterOS v6 client whose last update is older than four poll intervals, or
+an hour). **Warns** or **fails** on the client's offset (`ntp_offset_warn_ms` 100,
+`ntp_offset_fail_ms` 1000; the offset is the device minus its server,
+positive when the device is ahead, whatever the daemon), warns on a stratum above `ntp_max_stratum`
 (off by default), and when two NTP daemons run at once. On RouterOS:
 `/system ntp client set enabled=yes servers=<ip>`. On Linux: enable
 `chronyd` and point it at the site's servers. **Warns** when a client runs
