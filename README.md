@@ -88,6 +88,10 @@ Kerberos and ID-mapping setup; for SMB mounts, the dialect, NTLM and
 plaintext or world-readable credentials, broken or reconnecting sessions;
 and on Samba servers, testparm errors, SMB1 or NTLMv1 allowed, guest
 access, missing or mislabelled share paths, AD trust, firewall and space.
+Across targets it matches each mount with its server: the export or share
+still exists and admits the client, versions, ID-mapping domains, clocks,
+the MTU along the path in the saved map, and servers several clients are
+slow to.
 See
 [docs/network-storage.md](docs/network-storage.md).
 Kubernetes is a registered stub. Apply and reports come later.

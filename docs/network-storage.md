@@ -1,9 +1,10 @@
 # NFS and SMB diagnostics
 
-Status: phases S1 (safe NFS client), S2 (NFS server) and S3 (SMB and
-Samba) are built; see [What S1 built](#what-s1-built),
-[What S2 built](#what-s2-built) and [What S3 built](#what-s3-built). The
-rest is design.
+Status: phases S1 (safe NFS client), S2 (NFS server), S3 (SMB and
+Samba) and S4 (across targets) are built; see
+[What S1 built](#what-s1-built), [What S2 built](#what-s2-built),
+[What S3 built](#what-s3-built) and [What S4 built](#what-s4-built).
+S5 and S6 are design.
 
 Network file systems fail in ways that look like something else: an
 application hangs, a backup is slow, files show up owned by `nobody`, a
@@ -480,6 +481,41 @@ multichannel and the server interfaces it advertises (navdev's Samba
 advertises its `docker0` address to clients), and Samba as an AD domain
 controller.
 
+## What S4 built
+
+- **A run-level hook.** `module.Joiner` lets a module look across every
+  target's results after a `nav check` run (and `nav baseline save`), with
+  the network's latest saved map. The CLI runs each joiner over its own
+  module's results and adds what it returns, each finding on the target it
+  is about. It runs with `-m` too.
+- **What netfs hands the joiner.** Each target's first netfs result
+  carries, under `details.netfs`, the host's addresses (`hostname -I`),
+  FQDN and clock, its NFS and SMB mounts (with `clientaddr`, and whether
+  `nfs.latency` flagged them), the exports it serves and its NFS versions,
+  its Samba shares and minimum protocol, its ID-mapping domain, and
+  whether its nfsd threads are starved.
+- **Matching.** A mount belongs to the target that owns its `addr=` or
+  server name (inventory name or address, FQDN, any of its addresses);
+  a loopback mount belongs to its own host.
+- **Checks**, on the client: `netfs.export-match` (the server still
+  exports the path or one above it, its client list admits this client by
+  `clientaddr`, address, network, name or wildcard, a read-only export is
+  not mounted read-write, and the mount's `sec` is allowed; netgroups are
+  not judged), `netfs.share-match` (the share exists and is not read only
+  under a read-write mount), `netfs.version-match` (the mount uses the
+  newest NFS version the server offers), `netfs.idmap-match` (Kerberos
+  mounts only), `netfs.clock` (over 60 s warns, over 300 s fails), and,
+  with a saved map, `netfs.path-mtu` (the shortest path of links between
+  the two devices, any hop below what an endpoint sends). On the server:
+  `netfs.server-load` when two or more clients are slow to it, saying so
+  when its nfsd threads are also starved.
+- **Verified** live on navdev, which mounts its own export and share over
+  loopback (all four applicable joins pass), and with a three-host unit
+  test (a client outside the export's network, a read-only export mounted
+  read-write, a removed export, NFS 4.0 against a 4.2 server, mismatched
+  ID-mapping domains, a missing share, 400 s of clock skew, a 1500 hop
+  between two 9000 hosts, and two slow clients on a starved server).
+
 ## Phased plan
 
 | Phase | Scope |
@@ -487,7 +523,7 @@ controller.
 | **S1. Safe NFS client** (built) | fix the Linux module's `df` to skip network file systems; `pkg/netfs` model; mountinfo, mountstats (two samples), fstab and systemd units, kernel log, client services; `nfs.not-responding`, `nfs.retrans`, `nfs.latency`, `nfs.backlog`, `nfs.stale`, `nfs.mount-options`, `nfs.fstab`, `nfs.locking`, `nfs.server-reachable` (TCP) |
 | **S2. NFS server** (built) | exports, etab, nfsd versions, threads and pool stats, services, firewall and SELinux; `nfs.server-running`, `nfs.exports`, `nfs.exports-drift`, `nfs.threads`, `nfs.versions`, `nfs.firewall`, `nfs.export-space`, `nfs.selinux`; `nfs.idmap`, `nfs.kerberos` |
 | **S3. SMB** (built) | CIFS client mounts, DebugData and Stats, credentials files; Samba testparm, smbstatus, winbind and ADS; the `smb.*` and `samba.*` checks |
-| **S4. Across targets** | `netfs.export-match`, `share-match`, `version-match`, `idmap-match`, `clock`, `path-mtu` through the map, `server-load`; report wording that names the switch ports in the path |
+| **S4. Across targets** (built) | `netfs.export-match`, `share-match`, `version-match`, `idmap-match`, `clock`, `path-mtu` through the map, `server-load`; report wording that names the switch ports in the path |
 | **S5. Collector tasks** | `mountstats` per container and service mount namespace, in-process sampling, NULL RPC, opt-in stat probes on their own threads; container volumes and (with the Kubernetes phase) PVs |
 | **S6. Opt-in performance probes** | read-only throughput test on a named existing file; latency history across saved runs |
 

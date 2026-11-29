@@ -312,6 +312,9 @@ func newRunCmd(o *options, op, short string) *cobra.Command {
 					results = append(results, *r)
 				}
 			}
+			if op == string(engine.OpCheck) {
+				results = append(results, o.joinChecks(results, targets, network)...)
+			}
 			var td output.TableData
 			if op == string(engine.OpCheck) {
 				td = checkTable(results)

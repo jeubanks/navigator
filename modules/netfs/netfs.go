@@ -107,6 +107,10 @@ type host struct {
 	server      *server
 	fsWarn      float64
 	fsFail      float64
+	x           exec
+	hostAddrs   []string
+	fqdn        string
+	clock       int64
 }
 
 type reachResult struct {
@@ -162,7 +166,7 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	}
 	vars := env.Target.Vars
 	x := exec{tr: tr, sudo: boolVar(vars, "sudo", false) || env.Target.BecomeCredentials != ""}
-	h := &host{units: map[string]unit{}, unavailable: map[string]string{}, reach: map[string]reachResult{}}
+	h := &host{units: map[string]unit{}, unavailable: map[string]string{}, reach: map[string]reachResult{}, x: x}
 
 	mi, err := x.out(ctx, CmdMountinfo)
 	if err != nil {
@@ -450,6 +454,14 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	if samba {
 		out = append(out, h.server.samba.checks(vars, h)...)
 	}
+	h.readHostID(ctx, h.x)
+	var latency module.CheckResult
+	for _, r := range out {
+		if r.ID == "nfs.latency" {
+			latency = r
+		}
+	}
+	h.attachJoin(out, latency)
 	return out, nil
 }
 
