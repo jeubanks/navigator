@@ -999,6 +999,16 @@ plan/apply phase's audit trail.
   without TCP rules, so Linux 6.7+). A test re-executes itself under
   Landlock on navdev and checks that a write, a remove and a TCP listen
   are refused while a read works.
+  Landlock also stops a sandboxed process, root included, from
+  inspecting processes outside its sandbox: `/proc/<pid>/ns/*` and
+  `/proc/<pid>/root` give "permission denied" once it is on (mountinfo,
+  mountstats, cgroup and comm stay readable). So before Lockdown the
+  collector opens the network namespace and root directory of every PID
+  a `netns` task names and records every process's mount namespace
+  for `mounts`, and the tasks use those handles afterwards. Until
+  this was fixed (2026-11-29) a root collector read no container
+  namespaces; a test on navdev now checks that prepared handles work
+  under Landlock and a late open is refused.
   What Landlock does not cover, even at full strength: connecting to
   pathname unix sockets (`/var/run/docker.sock`, D-Bus, systemd), UDP,
   raw and netlink sockets, signals, `ptrace`, `mount` and `execve`. A root

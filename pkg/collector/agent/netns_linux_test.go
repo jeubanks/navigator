@@ -33,7 +33,7 @@ func TestLinkKind(t *testing.T) {
 // TestOwnNamespace dumps the test's own namespace: it must at least have
 // loopback.
 func TestOwnNamespace(t *testing.T) {
-	ns := netnsOf("", 0)
+	ns := netnsOf("", 0, nil)
 	if ns.Error != "" {
 		t.Skip("netlink unavailable here:", ns.Error)
 	}
@@ -47,7 +47,7 @@ func TestOwnNamespace(t *testing.T) {
 		t.Errorf("no lo in %+v", ns.Interfaces)
 	}
 	if os.Geteuid() != 0 {
-		if other := netnsOf("", 1); other.Error == "" {
+		if other := netnsOf("", 1, nil); other.Error == "" {
 			t.Log("entered PID 1's namespace without root (user namespaces?)")
 		}
 	}
