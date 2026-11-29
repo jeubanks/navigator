@@ -7,5 +7,6 @@ import (
 	_ "github.com/jeubanks/navigator/modules/kubernetes"
 	_ "github.com/jeubanks/navigator/modules/linux"
 	_ "github.com/jeubanks/navigator/modules/mikrotik"
+	_ "github.com/jeubanks/navigator/modules/netfs"
 	_ "github.com/jeubanks/navigator/modules/snmp"
 )

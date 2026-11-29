@@ -56,6 +56,8 @@ modules/container/    Docker and Podman containers on Linux hosts
 pkg/container/        vendor-neutral container model, GET-only engine API client, CLI readers
 pkg/collector/        push-and-run of nav-collector over SSH; protocol/, agent/ (its tasks), builds/ (embedded)
 cmd/nav-collector/    the collector binary (Linux; standard library only)
+modules/netfs/        NFS client mounts (and later servers, SMB and Samba)
+pkg/netfs/            network file system model; mountinfo, mountstats, fstab and kernel log parsers
 modules/kubernetes/   Kubernetes clusters
 modules/all/          blank-imports every built-in module
 docs/                 design and user docs
@@ -699,4 +701,4 @@ on drift. The same comparison will power plan output.
 | 14 | Projects and sites, baselines, drift and reports (adds `nav map diff`) | in progress: projects and sites with separate data and keyring services, `nav baseline`, `nav diff`, `nav map diff`, saved runs, the TUI Drift view, per-site SSH known_hosts (`nav known-hosts`). Not yet: reports |
 | 15 | goreleaser, completions, docs | planned |
 | 16 | Container analysis: runtime APIs over SSH, the push-and-run collector, container checks; see [remote-collector.md](remote-collector.md) | in progress: C1 and C2 done (`modules/container` over forwarded sockets or the CLI; `nav-collector` pushed and run once for namespace, DNS and cgroup data, 15 checks). Next: packaging and signed packs (C3) |
-| 17 | NFS and SMB diagnostics: client mounts, NFS servers, CIFS and Samba, cross-target joins; see [network-storage.md](network-storage.md) | designed |
+| 17 | NFS and SMB diagnostics: client mounts, NFS servers, CIFS and Samba, cross-target joins; see [network-storage.md](network-storage.md) | in progress: S1 done (`modules/netfs`: NFS client mounts, 10 checks, never touching a mount). Next: NFS server (S2) |

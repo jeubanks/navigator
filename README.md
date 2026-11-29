@@ -76,6 +76,13 @@ each container's interfaces, MTU, routes and DNS from inside its network
 namespace and its cgroup memory and OOM-kill counts, for `container.mtu`,
 `container.dns` and `container.oom`. See
 [docs/remote-collector.md](docs/remote-collector.md).
+The netfs module checks NFS client mounts without ever touching them (a
+hung hard mount would block any tool that does): servers not responding
+from the kernel log, retransmissions, latency and transport backlog from
+two readings of `/proc/self/mountstats`, stale file handles, risky mount
+options, mounts missing from or left out of fstab, NFSv3 locking helpers,
+and a TCP connect to each server. See
+[docs/network-storage.md](docs/network-storage.md).
 Kubernetes is a registered stub. Apply and reports come later.
 
 ## Quick start

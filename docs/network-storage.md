@@ -1,6 +1,7 @@
 # NFS and SMB diagnostics
 
-Status: design, not implemented.
+Status: phase S1 (safe NFS client) is built; see [What S1 built](#what-s1-built).
+The rest is design.
 
 Network file systems fail in ways that look like something else: an
 application hangs, a backup is slow, files show up owned by `nobody`, a
@@ -361,11 +362,49 @@ through sudo with `vars.sudo` or `become_credentials`, and report
 - The hung-mount rule gets a test: the module's command list for a host
   with NFS mounts must contain nothing that opens a path on them.
 
+## What S1 built
+
+`pkg/netfs` (model and parsers for mountinfo, mountstats with two-sample
+differences, fstab and kernel log events) and `modules/netfs` (module
+`netfs`, kind `host`, platform `linux`). The Linux module's `df` became
+`df -l` first (on `develop`).
+
+- **Reads, none of which touch a mount:** `/proc/self/mountinfo`,
+  `/proc/self/mountstats` (once for `nav collect`; twice,
+  `netfs_sample_s` apart, for `nav check`), `/etc/fstab`, `systemctl show`
+  for rpcbind, rpc-statd, nfs-idmapd, rpc-gssd and gssproxy, and
+  `journalctl -k -b -g` for NFS, lockd, RPC and CIFS messages (through
+  sudo when the user cannot read the journal and sudo is allowed). The
+  reachability probe is a bash `/dev/tcp` connect to each server's port
+  under `timeout`, with its time in milliseconds.
+- **Checks:** `nfs.mounts` (what is mounted, and anything not read),
+  `nfs.not-responding`, `nfs.retrans`, `nfs.latency` (from the sample when
+  there was traffic, else since-mount averages over 100 calls, with a note
+  when queue time exceeds round trip), `nfs.backlog`, `nfs.stale`,
+  `nfs.mount-options`, `nfs.fstab`, `nfs.locking` and
+  `nfs.server-reachable`. A host with no NFS mounts or fstab entries gets
+  one `nfs.mounts` skip.
+- **The hung-mount rule is a test:** every command the module runs
+  against three recordings is checked not to name a network mount point
+  and not to use a path-opening tool (`df`, `du`, `stat`, `ls`, `find`,
+  `test`, `mountpoint`, `findmnt` and others).
+- **Recorded on navdev** (NFSv4.2 export mounted back over loopback,
+  `hard`): healthy after 64 MiB of traffic; with `nfs-server` stopped and a
+  reader stuck in `D` state (`nfs.not-responding` and
+  `nfs.server-reachable` fail, and `nav check` still finished in 6 s and
+  the Linux module in 4 s, where the old `df` would have hung); and
+  recovered (`nfs.not-responding` warns that the server stopped once and
+  came back).
+
+Left for later phases: `nfs.idmap` and `nfs.kerberos` (S2, with the
+server side), SMB (S3), NULL RPC and `rpcinfo` probes, the path MTU probe,
+and comparing counters with the last saved run.
+
 ## Phased plan
 
 | Phase | Scope |
 |-------|-------|
-| **S1. Safe NFS client** | fix the Linux module's `df` to skip network file systems; `pkg/netfs` model; mountinfo, mountstats (two samples), fstab and systemd units, kernel log, client services; `nfs.not-responding`, `nfs.retrans`, `nfs.latency`, `nfs.backlog`, `nfs.stale`, `nfs.mount-options`, `nfs.fstab`, `nfs.locking`, `nfs.server-reachable` (TCP) |
+| **S1. Safe NFS client** (built) | fix the Linux module's `df` to skip network file systems; `pkg/netfs` model; mountinfo, mountstats (two samples), fstab and systemd units, kernel log, client services; `nfs.not-responding`, `nfs.retrans`, `nfs.latency`, `nfs.backlog`, `nfs.stale`, `nfs.mount-options`, `nfs.fstab`, `nfs.locking`, `nfs.server-reachable` (TCP) |
 | **S2. NFS server** | exports, etab, nfsd versions, threads and pool stats, services, firewall and SELinux; `nfs.server-running`, `nfs.exports`, `nfs.exports-drift`, `nfs.threads`, `nfs.versions`, `nfs.firewall`, `nfs.export-space`, `nfs.selinux`; `nfs.idmap`, `nfs.kerberos` |
 | **S3. SMB** | CIFS client mounts, DebugData and Stats, credentials files; Samba testparm, smbstatus, winbind and ADS; the `smb.*` and `samba.*` checks |
 | **S4. Across targets** | `netfs.export-match`, `share-match`, `version-match`, `idmap-match`, `clock`, `path-mtu` through the map, `server-load`; report wording that names the switch ports in the path |

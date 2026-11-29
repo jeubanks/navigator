@@ -98,6 +98,14 @@ access:
       # collector_max_memory_mb: 256 # hard memory limit; a quarter of it is the soft limit
       # collector_cpus: 1            # GOMAXPROCS
       # collector_nice: 19
+      # NFS client checks (module netfs; defaults shown). nav never opens a path on
+      # a network mount: a hung hard mount would block it, unkillably.
+      # netfs_sample_s: 5            # seconds between two mountstats readings; 0 off
+      # nfs_retrans_warn_pct: 1      # retransmitted calls
+      # nfs_rtt_warn_ms: 20          # average round trip of READ, WRITE, COMMIT, GETATTR, LOOKUP, ACCESS
+      # netfs_probe_reachability: true   # TCP connect to each server's port (bash /dev/tcp)
+      # nfs_probe_timeout_s: 2
+      # netfs_ignore_mounts: ["/mnt/scratch*"]   # mount point patterns to leave out
 
   # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
   # SSH password login for a user once that user has a key, unless
