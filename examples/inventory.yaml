@@ -107,6 +107,8 @@ access:
       # nfs_probe_timeout_s: 2
       # netfs_ignore_mounts: ["/mnt/scratch*"]   # mount point patterns to leave out
       # nfs_export_max_prefix: 24    # rw or no_root_squash exports wider than this warn or fail
+      # smb_require_seal: false      # warn on SMB mounts without seal (encryption)
+      # samba_require_encrypt_shares: []   # Samba shares that must have smb encrypt = required
 
   # Any RouterOS release (v6 too) over SSH with a key. RouterOS turns off
   # SSH password login for a user once that user has a key, unless

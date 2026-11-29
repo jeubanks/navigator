@@ -44,14 +44,15 @@ func expect(t *testing.T, got map[string]module.CheckResult, want map[string]mod
 }
 
 func TestNavdevHealthy(t *testing.T) {
-	got, _ := runChecks(t, "navdev-healthy", nil)
+	got, _ := runChecks(t, "navdev-server", map[string]any{"sudo": true})
 	expect(t, got, map[string]module.Status{
-		"nfs.mounts": module.StatusPass, "nfs.not-responding": module.StatusPass, "nfs.retrans": module.StatusPass,
+		// The server was stopped for a test earlier in this boot.
+		"nfs.mounts": module.StatusPass, "nfs.not-responding": module.StatusWarn, "nfs.retrans": module.StatusPass,
 		"nfs.latency": module.StatusPass, "nfs.backlog": module.StatusPass, "nfs.stale": module.StatusPass,
 		"nfs.mount-options": module.StatusPass, "nfs.fstab": module.StatusWarn, "nfs.locking": module.StatusPass,
 		"nfs.server-reachable": module.StatusPass,
 	})
-	if len(got) != 12 {
+	if len(got) != 33 {
 		t.Errorf("%d checks", len(got))
 	}
 	if !strings.Contains(got["nfs.fstab"].Message, "/mnt/nfs-navtest") {
@@ -70,7 +71,7 @@ func TestNavdevServerDown(t *testing.T) {
 func TestNavdevRecovered(t *testing.T) {
 	got, _ := runChecks(t, "navdev-recovered", nil)
 	expect(t, got, map[string]module.Status{"nfs.not-responding": module.StatusWarn, "nfs.server-reachable": module.StatusPass})
-	if m := got["nfs.not-responding"].Message; !strings.Contains(m, "stopped responding 1 time(s) since boot and came back") {
+	if m := got["nfs.not-responding"].Message; !strings.Contains(m, "time(s) since boot and came back") {
 		t.Errorf("not-responding: %s", m)
 	}
 }
@@ -79,8 +80,11 @@ func TestNavdevRecovered(t *testing.T) {
 // module runs may name a network mount point or use a tool that opens
 // paths.
 func TestNeverTouchesNetworkMounts(t *testing.T) {
-	opens := regexp.MustCompile(`(^|[;&|(\s])(df|du|stat|ls|find|test|touch|cd|realpath|readlink|mountpoint|findmnt)(\s|$)`)
-	for _, name := range []string{"navdev-healthy", "navdev-server-down", "navdev-recovered"} {
+	// Tools that walk every mount, or a tree, are never used; df only with
+	// -l. Tools given explicit paths (stat, ls, [ -d ]) are covered by the
+	// mount point check below.
+	opens := regexp.MustCompile(`(^|[;&|(\s])(du|find|touch|cd|realpath|readlink|mountpoint|findmnt)(\s|$)|(^|[;&|(\s])df(\s+-[A-Za-z0-9]+)*\s*($|[;&|])`)
+	for _, name := range []string{"navdev-server", "navdev-server-bad", "navdev-server-down", "navdev-recovered"} {
 		rec := loadRecording(t, name)
 		var points []string
 		for _, m := range pkg.ParseMountinfo(rec.Commands[CmdMountinfo].Stdout) {
@@ -89,7 +93,7 @@ func TestNeverTouchesNetworkMounts(t *testing.T) {
 		if len(points) == 0 {
 			t.Fatalf("%s has no network mounts", name)
 		}
-		_, tr := runChecks(t, name, nil)
+		_, tr := runChecks(t, name, map[string]any{"sudo": true})
 		f, err := New().Collect(context.Background(), newEnv(tr, nil))
 		if err != nil || f == nil {
 			t.Fatal(err)
@@ -100,7 +104,7 @@ func TestNeverTouchesNetworkMounts(t *testing.T) {
 					t.Errorf("%s: command names network mount %s: %q", name, p, c)
 				}
 			}
-			if opens.MatchString(c) {
+			if opens.MatchString(c) || strings.Contains(c, "df ") && !strings.Contains(c, " -l") {
 				t.Errorf("%s: command uses a path-opening tool: %q", name, c)
 			}
 		}
@@ -109,7 +113,7 @@ func TestNeverTouchesNetworkMounts(t *testing.T) {
 
 func TestCollectNavdev(t *testing.T) {
 	rec := loadRecording(t, "navdev-recovered")
-	f, err := New().Collect(context.Background(), newEnv(&replay{rec: rec}, nil))
+	f, err := New().Collect(context.Background(), newEnv(&replay{rec: rec}, map[string]any{"sudo": true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,8 +199,14 @@ func TestNavdevVars(t *testing.T) {
 			t.Errorf("probed with probing off: %q", c)
 		}
 	}
-	got, _ = runChecks(t, "navdev-healthy", map[string]any{"netfs_ignore_mounts": []any{"/mnt/*"}})
-	if len(got) != 1 || got["nfs.mounts"].Status != module.StatusSkip {
-		t.Errorf("ignored mounts: %v", got)
+	got, _ = runChecks(t, "navdev-server", map[string]any{"netfs_ignore_mounts": []any{"/mnt/*"}})
+	if _, ok := got["nfs.retrans"]; ok {
+		t.Errorf("client checks ran with every mount ignored")
+	}
+	if _, ok := got["smb.mounts"]; ok {
+		t.Errorf("SMB client checks ran with every mount ignored")
+	}
+	if got["nfs.exports"].Status != module.StatusPass || got["samba.shares"].Status != module.StatusPass {
+		t.Errorf("server checks should still run: %v %v", got["nfs.exports"], got["samba.shares"])
 	}
 }

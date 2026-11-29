@@ -84,7 +84,11 @@ options, mounts missing from or left out of fstab, NFSv3 locking helpers,
 and a TCP connect to each server; on NFS servers, exports open too
 widely, exports that drifted from `/etc/exports`, nfsd thread starvation,
 enabled versions, firewalld and ufw rules, export space, SELinux, and the
-Kerberos and ID-mapping setup. See
+Kerberos and ID-mapping setup; for SMB mounts, the dialect, NTLM and
+plaintext or world-readable credentials, broken or reconnecting sessions;
+and on Samba servers, testparm errors, SMB1 or NTLMv1 allowed, guest
+access, missing or mislabelled share paths, AD trust, firewall and space.
+See
 [docs/network-storage.md](docs/network-storage.md).
 Kubernetes is a registered stub. Apply and reports come later.
 

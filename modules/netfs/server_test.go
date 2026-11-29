@@ -28,8 +28,8 @@ func TestNavdevServer(t *testing.T) {
 			sudo++
 		}
 	}
-	if sudo != 2 {
-		t.Errorf("want sudo only for versions and firewall, got %d sudo calls", sudo)
+	if sudo != 4 {
+		t.Errorf("want sudo only for nfsd versions, the firewall, CIFS sessions and smbstatus; got %d sudo calls", sudo)
 	}
 }
 

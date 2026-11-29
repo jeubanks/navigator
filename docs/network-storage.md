@@ -1,7 +1,8 @@
 # NFS and SMB diagnostics
 
-Status: phases S1 (safe NFS client) and S2 (NFS server) are built; see
-[What S1 built](#what-s1-built) and [What S2 built](#what-s2-built). The
+Status: phases S1 (safe NFS client), S2 (NFS server) and S3 (SMB and
+Samba) are built; see [What S1 built](#what-s1-built),
+[What S2 built](#what-s2-built) and [What S3 built](#what-s3-built). The
 rest is design.
 
 Network file systems fail in ways that look like something else: an
@@ -437,13 +438,55 @@ side (the nfsd thread pool is sampled while mountstats is).
   export whose path `exportfs` could not stat, which `nfs.exports`
   reports as a missing path.
 
+## What S3 built
+
+SMB joined the same `netfs` module.
+
+- **Client reads:** `cifs` and `smb3` mounts from mountinfo and fstab,
+  `/proc/fs/cifs/DebugData` (through sudo: without root current kernels
+  show only its header) for each connection's dialect, TCP, session and
+  share state and security type, `/proc/fs/cifs/Stats` for reconnects and
+  failed operations, the kernel log's `has not responded` messages, and
+  `stat` of fstab `credentials=` files (local files only). Port 445 joins
+  the reachability probe.
+- **Client checks:** `smb.mounts`, `smb.dialect` (SMB1 fails, 2.x warns),
+  `smb.security` (`sec=ntlm`, plaintext `password=` in fstab, credentials
+  files readable by others or not owned by root, and no `seal` when
+  `smb_require_seal`), `smb.reconnects`, `smb.fstab` and
+  `smb.server-reachable`.
+- **Samba reads:** smb/smbd, nmb/nmbd and winbind units, `testparm -s`
+  (only non-default settings, so Samba's defaults are assumed: read only,
+  SMB2 minimum), its warnings and errors, `smbstatus -j` sessions (sudo),
+  `wbinfo -t` and `net ads testjoin` on AD members, SELinux mode and the
+  `samba_export_all_*` booleans, and share paths (local only) for
+  existence, label and space. The firewall is read once for NFS and Samba.
+- **Samba checks:** `samba.running`, `samba.config` (testparm errors and
+  warnings, SMB1 allowed, NTLMv1), `samba.shares` (guest-writable shares,
+  guest access with `map to guest = bad user`, `force user = root`, missing
+  paths, SELinux labels smbd cannot read), `samba.encryption` (shares
+  listed in `samba_require_encrypt_shares`, SMB1 sessions),
+  `samba.domain`, `samba.firewall` and `samba.share-space`.
+- **Recorded on navdev** with the `navtest` share mounted back as SMB
+  3.1.1: everything passes but `smb.fstab` (the mount is not in fstab).
+  The failing cases (SMB1, NTLM, plaintext passwords, reconnecting
+  sessions, guest-writable shares, an AD trust failure) are unit tests on
+  built inputs rather than a weakened live server.
+- **Outages, not messages:** the kernel repeats `not responding` every
+  minute or so during one outage, so `nfs.not-responding` now counts
+  outages (runs up to the next OK).
+
+Left for later: SMB Kerberos mounts (`cifs.upcall`, keytabs), SMB
+multichannel and the server interfaces it advertises (navdev's Samba
+advertises its `docker0` address to clients), and Samba as an AD domain
+controller.
+
 ## Phased plan
 
 | Phase | Scope |
 |-------|-------|
 | **S1. Safe NFS client** (built) | fix the Linux module's `df` to skip network file systems; `pkg/netfs` model; mountinfo, mountstats (two samples), fstab and systemd units, kernel log, client services; `nfs.not-responding`, `nfs.retrans`, `nfs.latency`, `nfs.backlog`, `nfs.stale`, `nfs.mount-options`, `nfs.fstab`, `nfs.locking`, `nfs.server-reachable` (TCP) |
 | **S2. NFS server** (built) | exports, etab, nfsd versions, threads and pool stats, services, firewall and SELinux; `nfs.server-running`, `nfs.exports`, `nfs.exports-drift`, `nfs.threads`, `nfs.versions`, `nfs.firewall`, `nfs.export-space`, `nfs.selinux`; `nfs.idmap`, `nfs.kerberos` |
-| **S3. SMB** | CIFS client mounts, DebugData and Stats, credentials files; Samba testparm, smbstatus, winbind and ADS; the `smb.*` and `samba.*` checks |
+| **S3. SMB** (built) | CIFS client mounts, DebugData and Stats, credentials files; Samba testparm, smbstatus, winbind and ADS; the `smb.*` and `samba.*` checks |
 | **S4. Across targets** | `netfs.export-match`, `share-match`, `version-match`, `idmap-match`, `clock`, `path-mtu` through the map, `server-load`; report wording that names the switch ports in the path |
 | **S5. Collector tasks** | `mountstats` per container and service mount namespace, in-process sampling, NULL RPC, opt-in stat probes on their own threads; container volumes and (with the Kubernetes phase) PVs |
 | **S6. Opt-in performance probes** | read-only throughput test on a named existing file; latency history across saved runs |

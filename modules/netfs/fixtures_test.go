@@ -88,7 +88,12 @@ func (r *recorder) Run(ctx context.Context, cmd string) (transport.Result, error
 
 func (r *recorder) Close() error { return nil }
 
-var macRE = regexp.MustCompile(`(?i)\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b`)
+// MAC addresses and global or unique-local IPv6 addresses are scrubbed:
+// the repository is public.
+var (
+	macRE  = regexp.MustCompile(`(?i)\b([0-9a-f]{2}:){5}[0-9a-f]{2}\b`)
+	ipv6RE = regexp.MustCompile(`\b(fd[0-9a-f]{2}|2[0-9a-f]{3}):[0-9a-f]{1,4}:[0-9a-f]{1,4}:[0-9a-f]{1,4}(:[0-9a-f:]*[0-9a-f])?\b`)
+)
 
 // TestRecordFixtures records a host into testdata/<name>.json. Skipped unless
 // NAV_RECORD_TARGET (user@host) and NAV_RECORD_NAME are set:
@@ -122,6 +127,7 @@ func TestRecordFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = macRE.ReplaceAll(b, []byte("02:00:00:00:00:00"))
+	b = ipv6RE.ReplaceAll(b, []byte("2001:db8::87"))
 	if err := os.WriteFile("testdata/"+name+".json", append(b, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -95,8 +95,9 @@ type unit struct{ load, active, file string }
 
 // host is what was read from one target.
 type host struct {
-	mounts      []netfs.Mount // NFS only in S1
+	mounts      []netfs.Mount // NFS
 	fstab       []netfs.FstabEntry
+	smb         smbClient
 	sample      map[string]*netfs.MountStats // differences, by mount point
 	sampleSecs  int
 	events      []netfs.Event
@@ -173,8 +174,13 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	var network []string
 	for _, m := range netfs.ParseMountinfo(mi) {
 		network = append(network, m.MountPoint)
-		if netfs.IsNFS(m.Type) && !matchAny(ignore, m.MountPoint) {
+		if matchAny(ignore, m.MountPoint) {
+			continue
+		}
+		if netfs.IsNFS(m.Type) {
 			h.mounts = append(h.mounts, m)
+		} else {
+			h.smb.mounts = append(h.smb.mounts, m)
 		}
 	}
 	h.sampleSecs = intVar(vars, "netfs_sample_s", defaultSampleS)
@@ -189,21 +195,26 @@ func gather(ctx context.Context, env *module.Env, checks bool) (*host, error) {
 	defer func() { h.server = <-serverDone }()
 	if fs, err := x.out(ctx, CmdFstab); err == nil {
 		for _, e := range netfs.ParseFstab(fs) {
-			if netfs.IsNFS(e.Type) && !matchAny(ignore, e.File) {
+			switch {
+			case matchAny(ignore, e.File):
+			case netfs.IsNFS(e.Type):
 				h.fstab = append(h.fstab, e)
+			default:
+				h.smb.fstab = append(h.smb.fstab, e)
 			}
 		}
 	} else {
 		h.unavailable["fstab"] = err.Error()
 	}
-	for i := range h.mounts {
-		for _, e := range h.fstab {
-			if e.File == h.mounts[i].MountPoint {
-				h.mounts[i].InFstab = true
-			}
-		}
+	markFstab(h.mounts, h.fstab)
+	markFstab(h.smb.mounts, h.smb.fstab)
+	if len(h.smb.mounts) > 0 || len(h.smb.fstab) > 0 {
+		h.readSMB(ctx, x, network)
 	}
 	if len(h.mounts) == 0 && len(h.fstab) == 0 {
+		if checks && len(h.smb.mounts) > 0 && boolVar(vars, "netfs_probe_reachability", true) {
+			h.probe(ctx, x, intVar(vars, "nfs_probe_timeout_s", defaultProbeTimeoS))
+		}
 		return h, nil
 	}
 
@@ -266,11 +277,22 @@ func (h *host) readKlog(ctx context.Context, x exec) {
 	}
 }
 
+func markFstab(mounts []netfs.Mount, fstab []netfs.FstabEntry) {
+	for i := range mounts {
+		for _, e := range fstab {
+			if e.File == mounts[i].MountPoint {
+				mounts[i].InFstab = true
+			}
+		}
+	}
+}
+
 func (h *host) probe(ctx context.Context, x exec, timeoutS int) {
 	seen := map[string]bool{}
 	var eps []endpoint
-	for i := range h.mounts {
-		m := &h.mounts[i]
+	all := append(append([]netfs.Mount{}, h.mounts...), h.smb.mounts...)
+	for i := range all {
+		m := &all[i]
 		addr := m.Address()
 		if a, err := netip.ParseAddr(addr); err == nil {
 			addr = a.String()
@@ -407,8 +429,10 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	vars := env.Target.Vars
 	client := len(h.mounts) > 0 || len(h.fstab) > 0
 	srv := h.server != nil && h.server.present
-	if !client && !srv {
-		return []module.CheckResult{skip("nfs.mounts", "no NFS mounts or exports")}, nil
+	smbClient := len(h.smb.mounts) > 0 || len(h.smb.fstab) > 0
+	samba := h.server != nil && h.server.samba != nil && h.server.samba.present
+	if !client && !srv && !smbClient && !samba {
+		return []module.CheckResult{skip("netfs.mounts", "no NFS or SMB mounts, exports or shares")}, nil
 	}
 	var out []module.CheckResult
 	if client {
@@ -417,7 +441,16 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 	if srv {
 		out = append(out, h.server.checks(intVar(vars, "nfs_export_max_prefix", defaultExportPrefix), h)...)
 	}
-	return append(out, h.checkIdmap(), h.checkKerberos()), nil
+	if client || srv {
+		out = append(out, h.checkIdmap(), h.checkKerberos())
+	}
+	if smbClient {
+		out = append(out, h.smbChecks(vars)...)
+	}
+	if samba {
+		out = append(out, h.server.samba.checks(vars, h)...)
+	}
+	return out, nil
 }
 
 const defaultExportPrefix = 24
@@ -491,7 +524,7 @@ func (h *host) checkMounts() module.CheckResult {
 // mountsOf lists the mount points served by server (a name or address).
 func (h *host) mountsOf(server string) []string {
 	var out []string
-	for _, m := range h.mounts {
+	for _, m := range append(append([]netfs.Mount{}, h.mounts...), h.smb.mounts...) {
 		if m.Server == server || m.ServerAddr == server {
 			out = append(out, m.MountPoint)
 		}
@@ -504,12 +537,7 @@ func (h *host) checkNotResponding() module.CheckResult {
 	for server, since := range netfs.Unanswered(h.events) {
 		v.add(module.StatusFail, "server %s has not responded since %s (%s ago)%s", server, since.Format(time.RFC3339), ago(since), onMounts(h.mountsOf(server)))
 	}
-	counts := map[string]int{}
-	for _, e := range h.events {
-		if e.Kind == "not-responding" {
-			counts[e.Server]++
-		}
-	}
+	counts := netfs.Outages(h.events)
 	unanswered := netfs.Unanswered(h.events)
 	for _, s := range sortedKeys(counts) {
 		if _, still := unanswered[s]; !still {
@@ -657,15 +685,19 @@ func (h *host) checkOptions() module.CheckResult {
 }
 
 func (h *host) checkFstab() module.CheckResult {
+	return fstabCheck("nfs.fstab", "NFS", h.mounts, h.fstab)
+}
+
+func fstabCheck(id, kind string, mounts []netfs.Mount, fstab []netfs.FstabEntry) module.CheckResult {
 	v := newVerdict()
 	mounted := map[string]bool{}
-	for _, m := range h.mounts {
+	for _, m := range mounts {
 		mounted[m.MountPoint] = true
 		if !m.InFstab {
 			v.add(module.StatusWarn, "%s (%s) is mounted but not in /etc/fstab, so it is gone after a reboot (unless a systemd unit or automounter mounts it)", m.MountPoint, m.Source)
 		}
 	}
-	for _, e := range h.fstab {
+	for _, e := range fstab {
 		_, noauto := e.Options["noauto"]
 		_, auto := e.Options["x-systemd.automount"]
 		_, nofail := e.Options["nofail"]
@@ -677,7 +709,7 @@ func (h *host) checkFstab() module.CheckResult {
 			v.add(module.StatusWarn, "fstab mounts %s at boot without nofail, bg or x-systemd.automount: boot waits for the server each time it is down", e.File)
 		}
 	}
-	return v.result("nfs.fstab", "NFS mounts and /etc/fstab agree")
+	return v.result(id, kind+" mounts and /etc/fstab agree")
 }
 
 func (h *host) checkLocking() module.CheckResult {

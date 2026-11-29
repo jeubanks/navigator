@@ -73,6 +73,7 @@ type server struct {
 	paths      map[string]pathInfo // export path -> state
 	space      map[string]dfUse    // export path -> use
 	identity   identity
+	samba      *samba
 	notRead    map[string]string
 	networkFSs []string // network mount points, never touched
 }
@@ -140,6 +141,26 @@ func gatherServer(ctx context.Context, x exec, sampleSecs int, network []string)
 	}
 	srv := s.units["nfs-server.service"]
 	s.present = len(s.configured) > 0 || len(s.served) > 0 || srv.active == "active" || srv.file == "enabled"
+	s.samba = gatherSamba(ctx, x, network)
+	if !s.present && !s.samba.present {
+		return s
+	}
+	switch {
+	case s.units["firewalld.service"].active == "active":
+		s.firewall = "firewalld"
+		if res, err := x.run(ctx, CmdFirewalld, x.sudo); err == nil && res.ExitCode == 0 {
+			s.zones = parseZones(res.Stdout)
+		} else {
+			s.notRead["firewall"] = rootNote(x)
+		}
+	case s.units["ufw.service"].active == "active":
+		s.firewall = "ufw"
+		if res, err := x.run(ctx, CmdUFW, x.sudo); err == nil && res.ExitCode == 0 {
+			s.ufwAllows = ufwAllowsNFS(res.Stdout)
+		} else {
+			s.notRead["firewall"] = rootNote(x)
+		}
+	}
 	if !s.present {
 		return s
 	}
@@ -165,22 +186,6 @@ func gatherServer(ctx context.Context, x exec, sampleSecs int, network []string)
 			s.versions = netfs.ParseVersions(res.Stdout)
 		} else {
 			s.notRead["nfsd versions"] = rootNote(x)
-		}
-	}
-	switch {
-	case s.units["firewalld.service"].active == "active":
-		s.firewall = "firewalld"
-		if res, err := x.run(ctx, CmdFirewalld, x.sudo); err == nil && res.ExitCode == 0 {
-			s.zones = parseZones(res.Stdout)
-		} else {
-			s.notRead["firewall"] = rootNote(x)
-		}
-	case s.units["ufw.service"].active == "active":
-		s.firewall = "ufw"
-		if res, err := x.run(ctx, CmdUFW, x.sudo); err == nil && res.ExitCode == 0 {
-			s.ufwAllows = ufwAllowsNFS(res.Stdout)
-		} else {
-			s.notRead["firewall"] = rootNote(x)
 		}
 	}
 	if out, err := x.out(ctx, CmdSELinux); err == nil {

@@ -82,6 +82,9 @@ garbage line
 	if kinds["not-responding"] != 2 || kinds["ok"] != 1 || kinds["stale"] != 1 || kinds["smb-not-responding"] != 1 {
 		t.Errorf("kinds = %v", kinds)
 	}
+	if o := Outages(append(ev, Event{Kind: "not-responding", Server: "10.0.0.6"})); o["10.0.0.5"] != 1 || o["10.0.0.6"] != 1 {
+		t.Errorf("outages = %v", o)
+	}
 	u := Unanswered(ev)
 	if len(u) != 1 || u["10.0.0.6"] != time.Unix(1795911600, 0).UTC() {
 		t.Errorf("unanswered = %v", u)
@@ -141,5 +144,59 @@ func TestServerCounters(t *testing.T) {
 	}
 	if n := NfsdThreads("rc 0 0 657\nth 16 0 0.000\n"); n != 16 {
 		t.Errorf("threads = %d", n)
+	}
+}
+
+func TestCIFSDebugAndStats(t *testing.T) {
+	dd := `Display Internal CIFS Data Structures for Debugging
+Servers: 
+1) ConnectionId: 0x1 Hostname: 127.0.0.1 
+Number of credits: 443,1,1 Dialect 0x311 posix
+TCP status: 1 Instance: 1
+Encryption: Negotiated cipher (AES128-GCM)
+
+	Sessions: 
+	1) Address: 127.0.0.1 Uses: 1 Capability: 0x30006f	Session Status: 1 
+	Security type: RawNTLMSSP  SessionId: 0xba245f3
+
+	Shares: 
+	0) IPC: \\127.0.0.1\IPC$ Mounts: 1 DevInfo: 0x0 Attributes: 0x0
+	PathComponentMax: 0 Status: 1 type: 0 Serial Number: 0x0
+
+	1) \\127.0.0.1\navtest Mounts: 1 DevInfo: 0x20 Attributes: 0x1006f
+	PathComponentMax: 255 Status: 1 type: DISK Serial Number: 0x8e595abf
+
+	Server interfaces: 3	Last updated: 100 seconds ago
+	1)	Speed: Unknown
+`
+	s := ParseCIFSDebug(dd)
+	if len(s) != 1 || s[0].Host != "127.0.0.1" || s[0].Dialect != "3.1.1" || s[0].TCPStatus != 1 || len(s[0].Sessions) != 1 {
+		t.Fatalf("servers = %+v", s)
+	}
+	ses := s[0].Sessions[0]
+	if ses.Security != "RawNTLMSSP" || ses.Status != 1 || len(ses.Shares) != 1 || ses.Shares[0].Path != `\\127.0.0.1\navtest` || ses.Shares[0].Status != 1 {
+		t.Errorf("session = %+v", ses)
+	}
+	if ParseCIFSDebug("Display Internal CIFS Data Structures for Debugging\nCIFS Version 2.61\n") != nil {
+		t.Error("header only should give nothing")
+	}
+	st := ParseCIFSStats("0 session 2 share reconnects\n1) \\\\h\\s\nCreates: 6 total 1 failed\nReads: 1 total 0 failed\n2) \\\\h\\ok\nReads: 3 total 0 failed\n")
+	if st.ShareReconnects != 2 || st.FailedOps[`\\h\s`] != 1 || len(st.FailedOps) != 1 {
+		t.Errorf("stats = %+v", st)
+	}
+}
+
+func TestTestparm(t *testing.T) {
+	c := ParseTestparm("# Global parameters\n[global]\n\tsecurity = USER\n\tworkgroup = SAMBA\n[homes]\n\tread only = No\n[printers]\n\tprintable = Yes\n[print$]\n\tpath = /var/lib/samba/drivers\n[Data]\n\tpath = /srv/data\n")
+	if c.Global("security") != "USER" || c["data"]["path"] != "/srv/data" {
+		t.Errorf("conf = %v", c)
+	}
+	sh := c.Shares()
+	if len(sh) != 2 {
+		t.Errorf("shares = %v", sh)
+	}
+	ss, err := ParseSmbstatus(`{"sessions": {"1": {"username": "john", "remote_machine": "127.0.0.1", "session_dialect": "SMB3_11", "encryption": {"degree": "none"}, "signing": {"degree": "partial"}}}}`)
+	if err != nil || len(ss) != 1 || ss[0].Dialect != "SMB3_11" || ss[0].Signing.Degree != "partial" {
+		t.Errorf("sessions = %+v %v", ss, err)
 	}
 }

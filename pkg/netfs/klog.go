@@ -61,6 +61,25 @@ func ParseKlog(s string) []Event {
 	return out
 }
 
+// Outages counts, per server, the times it stopped responding: a run of
+// not-responding messages (the kernel repeats them) up to the next OK is one.
+func Outages(events []Event) map[string]int {
+	out := map[string]int{}
+	down := map[string]bool{}
+	for _, e := range events {
+		switch e.Kind {
+		case "not-responding":
+			if !down[e.Server] {
+				out[e.Server]++
+				down[e.Server] = true
+			}
+		case "ok":
+			down[e.Server] = false
+		}
+	}
+	return out
+}
+
 // Unanswered returns servers whose latest not-responding message has no
 // later OK, with the time it started.
 func Unanswered(events []Event) map[string]time.Time {
