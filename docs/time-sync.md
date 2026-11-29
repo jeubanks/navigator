@@ -12,13 +12,28 @@ client.
 | Linux | chrony | `chronyc -c -n tracking`, `chronyc -c -n sources`, `server`/`pool`/`peer` lines of the chrony configuration |
 | Linux | systemd-timesyncd | `timedatectl timesync-status`, `timedatectl show-timesync` |
 | Linux | ntpd, ntpsec | `ntpq -c rv`, `ntpq -pn`, the `ntp.conf` server lines |
-| RouterOS | built-in client | `/system ntp client` (v7 `status`, `synced-server`, `synced-stratum`, `system-offset`; v6 `last-update-from`, `last-adjustment`), `/system ntp client servers`, `/system clock` |
+| RouterOS | built-in client | `/system ntp client` (v7 `status`, `synced-server`, `synced-stratum`, `system-offset`; v6 `last-update-from`, `last-update-before`, `poll-interval`), `/system ntp client servers`, `/system clock` |
 | SNMP | any | NTPv4-MIB (RFC 5907) `ntpEntStatus` scalars, HOST-RESOURCES-MIB `hrSystemDate` |
 
 None of these need root. On Linux `systemctl is-active` says which daemon
 runs; without systemd nav asks chronyc and ntpq directly. When chrony or
 ntpd runs, it is the one in charge (timesyncd steps aside for them); two
 or more running at once is a warning.
+
+All clients report the same way: the offset is the local clock minus the
+reference (positive means the target is ahead), and the stratum is the
+target's own (its reference's plus one). ntpq and `timedatectl
+timesync-status` print the RFC 5905 offset (server minus local) and
+timesyncd prints the server's stratum, so nav negates the one and adds one
+to the other. Peer names too wide for ntpq's column (IPv6 addresses) are
+joined with the data on the following line.
+
+RouterOS v6's SNTP client keeps `last-update-from` after its server stops
+answering, so nav counts it synchronized only while `last-update-before`
+(the age of the last update) is within four `poll-interval`s, or within an
+hour when no poll interval is shown; an older update reports the server as
+unreachable. v6's `last-adjustment` is the step the last update applied,
+not the current offset, so v6 reports no offset.
 
 Most switches implement neither standard NTP MIB (RouterOS does not), so
 over SNMP the NTP checks usually skip, and `hrSystemDate` still feeds the
@@ -63,7 +78,8 @@ These carry module `ntp`. `nav check --no-ntp-fleet` leaves them out.
   reference, which is why skew is not measured against nav's clock alone.
 - `ntp.source-mismatch`: warns when targets follow different sets of time
   sources. A source that is itself a target is followed to that target's
-  sources, so hosts syncing from the core switch agree with the switch.
+  sources, so hosts syncing from the core switch agree with the switch,
+  also when they reach the same upstream through two switches.
   Host-relative names (`_gateway`) are replaced by the address they
   resolved to.
 - `ntp.source-reachability`: warns when a server answers none of the
