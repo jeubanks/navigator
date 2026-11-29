@@ -121,3 +121,37 @@ trusted
 		t.Errorf("zones = %+v", z)
 	}
 }
+
+func TestUFWAllows(t *testing.T) {
+	status := `Status: active
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       Anywhere
+2049                       ALLOW       10.0.10.0/24
+139,445/tcp                DENY        Anywhere
+Samba (v6)                 ALLOW       Anywhere (v6)
+5000:5100/tcp              ALLOW       Anywhere
+53/udp                     ALLOW       Anywhere
+`
+	cases := []struct {
+		port int
+		apps []string
+		want bool
+	}{
+		{2049, []string{"NFS"}, true},
+		{445, nil, false},              // only a DENY names it
+		{445, []string{"Samba"}, true}, // by profile
+		{5050, nil, true},              // range
+		{53, nil, false},               // udp only
+		{111, nil, false},
+	}
+	for _, c := range cases {
+		if got := ufwAllows(status, c.port, c.apps...); got != c.want {
+			t.Errorf("ufwAllows(%d, %v) = %v, want %v", c.port, c.apps, got, c.want)
+		}
+	}
+	if !ufwAllows("Status: inactive\n", 445) {
+		t.Error("inactive ufw should allow")
+	}
+}
