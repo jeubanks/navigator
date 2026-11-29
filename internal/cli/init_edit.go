@@ -208,8 +208,10 @@ func (e *siteEditor) menu() error {
 			{Value: "remove-targets", Label: "Remove targets"},
 			{Value: "hostkeys", Label: "Trust SSH host keys of targets that have none"},
 			{Value: "add-site", Label: "Add another site to " + e.p.Name},
-			{Value: "remove-site", Label: "Remove a site of " + e.p.Name},
-			{Value: "project", Label: "Change the project's description or default site"},
+			// These two change the project, not navigator.yaml: they apply
+			// at once, not with the save below.
+			{Value: "remove-site", Label: "Remove a site of " + e.p.Name + " (applies at once)"},
+			{Value: "project", Label: "Change the project's description or default site (applies at once)"},
 			{Value: "done", Label: "Done: review the changes and save"},
 			{Value: "quit", Label: "Quit without saving"},
 		}
@@ -248,7 +250,10 @@ func (e *siteEditor) menu() error {
 		case "quit":
 			if changed {
 				ok, err := askConfirm(z.ask, "edit.discard", "Throw the changes away?", "", false)
-				if err != nil || !ok {
+				if err != nil {
+					return err
+				}
+				if !ok {
 					continue
 				}
 			}
@@ -626,6 +631,15 @@ func (e *siteEditor) save() error {
 			if !ok {
 				return errAborted
 			}
+		}
+		// The file may have been changed (by hand, or by another nav)
+		// while the wizard was open: writing work would drop that.
+		now, err := os.ReadFile(e.path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if !bytes.Equal(now, e.orig) {
+			return fmt.Errorf("%s changed outside the wizard while it was open; nothing was saved to it (run nav init --edit again to make your changes on top of the new file)", e.path)
 		}
 		if err := writeFile(e.path, e.work); err != nil {
 			return err

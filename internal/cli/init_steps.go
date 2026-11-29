@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -208,12 +209,16 @@ func specTypes(specs []module.SetupSpec) []string {
 func (z *wizard) askProfile(spec module.SetupSpec, cur map[string]string) (map[string]string, error) {
 	z.say("\n%s", spec.Title)
 	vals := map[string]string{}
+	was := withDefaults(spec, cur)
 	for _, q := range spec.Questions {
 		if !q.Applies(vals) {
 			continue
 		}
+		// Two questions can fill one field (SNMP's v2c community and v3
+		// auth password are both credentials): a saved value is only this
+		// question's answer if the question applied when it was saved.
 		def, ok := cur[q.Field]
-		if !ok {
+		if !ok || !q.Applies(was) {
 			def = setup.Value(q)
 		}
 		id := spec.Type + "." + q.Field
@@ -250,6 +255,22 @@ func (z *wizard) askProfile(spec module.SetupSpec, cur map[string]string) (map[s
 	}
 	vals[setup.DiscoverField] = fmt.Sprint(b)
 	return vals, nil
+}
+
+// withDefaults is cur with every field it lacks set to its question's
+// default: the answers a saved profile was written with, for telling
+// which questions applied to it.
+func withDefaults(spec module.SetupSpec, cur map[string]string) map[string]string {
+	out := maps.Clone(cur)
+	if out == nil {
+		out = map[string]string{}
+	}
+	for _, q := range spec.Questions {
+		if _, ok := out[q.Field]; !ok {
+			out[q.Field] = setup.Value(q)
+		}
+	}
+	return out
 }
 
 var credLabels = map[string]string{

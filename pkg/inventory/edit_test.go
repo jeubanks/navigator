@@ -134,3 +134,30 @@ func TestAppendTargetsCommentInjection(t *testing.T) {
 		}
 	}
 }
+
+// A CRLF file keeps CRLF on every line, the new ones included: no bare
+// "\n" and no mixed endings.
+func TestAppendTargetsCRLF(t *testing.T) {
+	for _, src := range []string{
+		"defaults:\r\n  transport: ssh\r\ntargets:\r\n  - name: a\r\n    kind: host\r\n    address: 10.0.0.1\r\ndiscovery:\r\n  ignore: [10.0.0.9]\r\n",
+		"defaults:\r\n  transport: ssh\r\n",
+		"targets:\r\n  - name: a\r\n    kind: host\r\n    address: 10.0.0.1",
+	} {
+		out, err := AppendTargets([]byte(src), []Target{{Name: "b", Kind: KindHost, Address: "10.0.0.2"}}, [][]string{{"new"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(out), "\n") != strings.Count(string(out), "\r\n") {
+			t.Errorf("mixed line endings:\n%q", out)
+		}
+		inv, err := Parse(out)
+		if err != nil || inv.Targets[len(inv.Targets)-1].Name != "b" {
+			t.Errorf("%v %q", err, out)
+		}
+	}
+	// An LF file stays LF.
+	out, err := AppendTargets([]byte("targets:\n  - name: a\n    kind: host\n"), []Target{{Name: "b", Kind: KindHost}}, nil)
+	if err != nil || strings.Contains(string(out), "\r") {
+		t.Errorf("%v %q", err, out)
+	}
+}
