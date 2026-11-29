@@ -120,7 +120,7 @@ access:
       # collector_nice: 19
       # collector_sandbox: warn      # warn (run anyway; a check warns when the kernel has no Landlock),
       #                              # files (refuse to run without Landlock file rules) or
-      #                              # full (also TCP rules, Linux 6.7+)
+      #                              # full (also TCP rules, Linux 6.7+, and the seccomp filter)
       # NFS client checks (module netfs; defaults shown). nav never opens a path on
       # a network mount: a hung hard mount would block it, unkillably.
       # netfs_sample_s: 5            # seconds between two mountstats readings; 0 off

@@ -52,10 +52,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// From here on the kernel forbids the collector any file write and,
 	// on Linux 6.7 and later, any TCP socket.
 	sb, lockErr := agent.Lockdown()
-	sandbox := sb.String()
 	if lockErr != nil {
-		sandbox = "none: " + lockErr.Error()
+		sb.LandlockErr = lockErr.Error()
 	}
+	// Then what Landlock cannot stop: other sockets, exec, mount, ptrace,
+	// signals, and capabilities beyond what the tasks need.
+	capErr, secErr := agent.Restrict()
+	sb.Caps, sb.Seccomp = capErr == nil, secErr == nil
+	if capErr != nil {
+		sb.CapsErr = capErr.Error()
+	}
+	if secErr != nil {
+		sb.SeccompErr = secErr.Error()
+	}
+	sandbox := sb.String()
 	if err := agent.CheckSandbox(req.Sandbox, sb, lockErr); err != nil {
 		_, _ = fmt.Fprintln(stderr, "nav-collector:", err)
 		return protocol.ExitSandbox
