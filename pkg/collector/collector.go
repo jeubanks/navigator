@@ -51,12 +51,9 @@ func ParsePlatform(out string) (Platform, error) {
 		p.GOARCH = "amd64"
 	case "aarch64", "arm64", "armv8b", "aarch64_be":
 		p.GOARCH = "arm64"
-	case "armv6l", "armv7l", "armv8l", "armhf":
-		p.GOARCH = "arm" // one GOARM=6 build runs on all of them
-	case "i386", "i486", "i586", "i686":
-		p.GOARCH = "386"
-	case "riscv64", "ppc64le", "s390x":
-		p.GOARCH = p.Machine
+	case "armv6l", "armv7l", "armv8l", "armhf", "i386", "i486", "i586", "i686", "riscv64", "ppc64le", "s390x":
+		// Not built: nav reads these hosts over plain SSH.
+		return p, fmt.Errorf("%w: no collector is built for %s (only amd64 and arm64)", ErrUnsupported, p.Machine)
 	default:
 		return p, fmt.Errorf("%w: %s CPU %q", ErrUnsupported, p.OS, p.Machine)
 	}

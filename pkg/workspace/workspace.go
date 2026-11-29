@@ -85,11 +85,14 @@ type Policy struct {
 
 // Validate checks the policy's values.
 func (p Policy) Validate() error {
-	switch p.CollectorPush {
-	case "", PolicyAllow, PolicyDeny:
-		return nil
+	for k, v := range map[string]string{"collector_push": p.CollectorPush} {
+		switch v {
+		case "", PolicyAllow, PolicyDeny:
+		default:
+			return fmt.Errorf("policy.%s %q: use allow or deny", k, v)
+		}
 	}
-	return fmt.Errorf("policy.collector_push %q: use allow or deny", p.CollectorPush)
+	return nil
 }
 
 // Site is one location or network of a project.

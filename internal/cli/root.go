@@ -145,6 +145,7 @@ func NewRootCmd(reg *module.Registry) *cobra.Command {
 		newRunsCmd(o),
 		newKnownHostsCmd(o),
 		newInitCmd(o),
+		newCollectorCmd(o),
 	)
 	return root
 }
@@ -201,12 +202,15 @@ func (o *options) applyPolicy(inv *inventory.Inventory) error {
 	if err := p.Policy.Validate(); err != nil {
 		return fmt.Errorf("project %s: %w", p.Name, err)
 	}
-	if p.Policy.CollectorPush == workspace.PolicyDeny {
-		for i := range inv.Targets {
+	for i := range inv.Targets {
+		set := func(k string) {
 			if inv.Targets[i].Vars == nil {
 				inv.Targets[i].Vars = map[string]any{}
 			}
-			inv.Targets[i].Vars["collector_policy"] = workspace.PolicyDeny
+			inv.Targets[i].Vars[k] = workspace.PolicyDeny
+		}
+		if p.Policy.CollectorPush == workspace.PolicyDeny {
+			set("collector_policy")
 		}
 	}
 	return nil

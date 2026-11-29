@@ -1,9 +1,9 @@
 # Container analysis and the remote collector
 
-Status: phases C1 (containers without push) and C2 (the collector) are
-built; see [What C1 built](#what-c1-built) and
-[What C2 built](#what-c2-built). Packaging and signed packs (C3) onwards
-are design only.
+Status: phases C1 (containers without push), C2 (the collector) and C3
+(packaging) are built; see [What C1 built](#what-c1-built),
+[What C2 built](#what-c2-built) and [What C3 built](#what-c3-built). C4
+onwards is design.
 
 Navigator stays agentless. SSH plus the commands a stock Linux host ships
 remains the default way to read a host, and nothing is ever installed on a
@@ -201,9 +201,7 @@ uname -sm; getconf LONG_BIT 2>/dev/null; cat /proc/sys/kernel/osrelease
 |------------|-------|-------|
 | `x86_64` | linux/amd64 | GOAMD64=v1, so it runs on any x86-64 CPU |
 | `aarch64`, `arm64` | linux/arm64 | Also used on Raspberry Pi OS 32-bit userland on a 64-bit kernel: a static binary needs only the kernel |
-| `armv7l`, `armv6l`, `armv8l` | linux/arm GOARM=6 | One 32-bit ARM build: GOARM=6 code runs on v7 and v8 in 32-bit mode |
-| `i686`, `i386` | linux/386 | |
-| `riscv64`, `ppc64le`, `s390x` | same name | Collector pack only (see below) |
+| `armv7l`, `armv6l`, `armv8l`, `i686`, `riscv64`, `ppc64le`, `s390x` | none | Not built (out of scope): plain SSH only, with the reason |
 | anything else, or not Linux | none | Fall back to plain SSH and say why |
 
 The kernel must be 3.2 or newer for current Go. Older kernels (RHEL 6)
@@ -266,14 +264,14 @@ Decisions from this:
 
 **Recommendation: B plus D, with C as an explicit command.**
 
-- Release builds of nav embed gzipped amd64, arm64 and arm (v6)
-  collectors with `//go:embed`, behind a build tag `embedcollector` so a
+- Release builds of nav embed gzipped amd64 and arm64 collectors (the
+  only supported platforms in the end, see [What C3 built](#what-c3-built)) with `//go:embed`, behind a build tag `embedcollector` so a
   plain `go build ./cmd/nav` or `go install` still compiles (it just has no
   embedded collectors and says so when a push is needed). `make build`
   builds the collectors first and sets the tag, so dev builds have them.
 - Each release also publishes `nav-collectors_<version>.tar.gz`, a
-  **collector pack** with every Linux build (amd64, arm64, arm, 386,
-  riscv64, ppc64le, s390x), a manifest and its signature.
+  **collector pack** with the amd64, arm64 and ppc64le builds, a manifest
+  and its signature.
 - The cache lives at `os.UserCacheDir()/navigator/collectors/<version>/`
   (`~/Library/Caches` on macOS, `%LocalAppData%` on Windows,
   `$XDG_CACHE_HOME` on Linux), so it is right on every controller OS.
@@ -845,7 +843,7 @@ Changes from the design above, from what navdev showed:
 
 - **`cmd/nav-collector`** with `pkg/collector/agent`: standard library only,
   no `net` package at all. 2.8 MB stripped, 1.10 to 1.24 MB gzipped for
-  amd64, arm64 and arm (GOARM=6). Tasks: `netns` (links with kind, MTU,
+  amd64 and arm64 (and ppc64le in packs). Tasks: `netns` (links with kind, MTU,
   state, master and peer index; addresses; IPv4 main-table routes;
   `resolv.conf` through `/proc/<pid>/root`), entered with `setns` on a
   locked OS thread that is thrown away afterwards, PID 0 being the host's
@@ -902,6 +900,33 @@ level and records it in facts). `collector.cgroup` (`systemd-run --scope`)
 and a collector session shared by several modules (`Env.Collector`) wait
 until a second module needs the collector.
 
+## What C3 built
+
+- **Supported platforms: amd64 and arm64, both embedded.** Hosts on any
+  other CPU (32-bit ARM, 386, riscv64, ppc64le, s390x) are out of scope:
+  nav reads them over plain SSH, and the collector reports that no build
+  exists for that CPU. arm64 also covers 64-bit kernels with a 32-bit
+  userland, since the collector is static.
+- **Builds.** `pkg/collector/builds/gen.go` (run by `make build` and by
+  goreleaser) builds both, gzips them, writes the manifest nav checks on
+  every push, and fails if a build passes the 2.5 MB gzipped budget. They
+  are 1.27 MB (amd64) and 1.15 MB (arm64) gzipped; nav is 18.0 MB with
+  both embedded.
+- **Release.** `.goreleaser.yaml` builds the collectors in a `before`
+  hook and builds nav with `-tags=embedcollector`, so every release
+  binary carries them. `nav collector list` shows the embedded builds and
+  their hashes (for allow-listing on customer hosts), and `nav collector
+  verify` checks them against the manifest.
+- **No packs.** With every supported build embedded there is nothing for a
+  separate pack to carry, so the signed-pack design above (Ed25519 packs,
+  a cache, `nav collector import` and `fetch`, `collector_download`) was
+  built, then removed again: no signing key to manage, no downloads, and
+  air-gapped sites need nothing but nav itself. It is in git history
+  (commit 9d0bdaa) if more platforms are ever needed.
+
+Not done: recording pushes in an audit log, which waits for the
+plan/apply phase's audit trail.
+
 ## Phased implementation plan
 
 Each phase ends merged to `develop` with tests, docs and the inventory
@@ -911,7 +936,7 @@ examples updated, and is usable on its own.
 |-------|-------|-----------|
 | **C1. Containers without push** (built) | `pkg/container` model; SSH unix-socket forwarding in `transport.SSH`; GET-only Docker and Podman API client; CLI fallbacks (`docker`/`podman inspect`, `crictl -o json`); `modules/container` Collect; checks that need no namespace data: state, restart-loop, health, exposure (with firewall facts), image-age, limits, subnets, disk, logs, and oom from `OOMKilled`; env redaction; `containers:` options in examples and navigator.yaml | `nav collect` and `nav check` show containers on navdev with Podman (rootless and rootful) from a Mac, over socket and over CLI |
 | **C2. Collector and push** (built) | `cmd/nav-collector`, `pkg/collector` protocol and Session, `pkg/collector/agent` tasks (`runtime.inventory`, `netns.scan`, `cgroup.stats`), upload script with directory search, noexec detection, self-delete, sweep, limits, deadline, the root path through `RunPrivileged`; `Env.Collector`; embedded builds through `make build` and the `embedcollector` tag; `collector:` options and the project `policy:`; push logging; container.mtu, container.dns, oom from cgroups | `nav check` on navdev pushes, runs as user and as root, leaves nothing behind (checked by listing the candidate directories), and falls back cleanly with push denied or `/run/user` noexec |
-| **C3. Packaging and integrity** | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
+| **C3. Packaging and integrity** (built) | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
 | **C4. Network depth and the map** | containers as map devices behind host bridges (veth peers), `topology.container-mtu-mismatch` against the switch port, subnet overlap against the site map, container.forwarding with iptables via sudo | `nav map` on the lab shows navdev's containers and the MTU check carries through to switch1's port (read-only) |
 | **C5. Extensions** | CVE hook (image digests and SBOM export for an external scanner), minimal CRI client in the collector, Landlock and seccomp hardening, Kubernetes node integration once the Kubernetes phase starts | as each lands |
 

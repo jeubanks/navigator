@@ -34,8 +34,8 @@ type Build struct {
 var ErrNoBuild = errors.New("no nav-collector build")
 
 // Lookup finds the build for goarch: in dir (or $NAV_COLLECTOR_DIR) when
-// set, as nav-collector-linux-<arch> or the same with .gz, else the builds
-// embedded in nav. Embedded builds are checked against their manifest.
+// set, as nav-collector-linux-<arch> or the same with .gz; else the builds
+// embedded in nav, checked against their manifest.
 func Lookup(goarch, dir string) (*Build, error) {
 	if dir == "" {
 		dir = os.Getenv("NAV_COLLECTOR_DIR")
@@ -45,24 +45,32 @@ func Lookup(goarch, dir string) (*Build, error) {
 	}
 	m, files, ok := builds.Embedded()
 	if !ok {
-		return nil, fmt.Errorf("%w: this nav was built without collectors (build with make build, or set NAV_COLLECTOR_DIR)", ErrNoBuild)
+		return nil, fmt.Errorf("%w: this nav was built without collectors (make build embeds them, or set NAV_COLLECTOR_DIR)", ErrNoBuild)
 	}
 	f, ok := m.Files[goarch]
 	if !ok {
-		return nil, fmt.Errorf("%w for linux/%s in this nav (it has %s)", ErrNoBuild, goarch, strings.Join(archs(m), ", "))
+		return nil, fmt.Errorf("%w for linux/%s: this nav embeds %s", ErrNoBuild, goarch, strings.Join(archs(m), ", "))
 	}
 	gz, err := fs.ReadFile(files, f.Name)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := gunzip(gz)
-	if err != nil {
-		return nil, fmt.Errorf("embedded %s: %w", f.Name, err)
-	}
-	if sum := sha256hex(raw); sum != f.SHA256 || int64(len(raw)) != f.Size {
-		return nil, fmt.Errorf("embedded %s does not match its manifest (sha256 %s, want %s)", f.Name, sum, f.SHA256)
+	if err := checkBuild(gz, f); err != nil {
+		return nil, fmt.Errorf("embedded %s does not match its manifest: %w", f.Name, err)
 	}
 	return &Build{GOARCH: goarch, Gzipped: gz, Size: f.Size, SHA256: f.SHA256, Version: m.Version, Source: "embedded"}, nil
+}
+
+// checkBuild compares a gzipped build with its manifest entry.
+func checkBuild(gz []byte, f builds.File) error {
+	raw, err := gunzip(gz)
+	if err != nil {
+		return err
+	}
+	if int64(len(raw)) != f.Size || sha256hex(raw) != f.SHA256 {
+		return errors.New("wrong size or SHA-256")
+	}
+	return nil
 }
 
 func archs(m builds.Manifest) []string {

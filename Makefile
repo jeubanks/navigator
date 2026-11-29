@@ -15,7 +15,7 @@ all: lint test build ## Lint, test and build
 build: collectors ## Build bin/nav with the nav-collector builds embedded
 	CGO_ENABLED=0 go build -trimpath -tags embedcollector -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/nav
 
-collectors: ## Build nav-collector for linux amd64, arm64 and arm into pkg/collector/builds/files
+collectors: ## Build nav-collector for linux amd64 and arm64 into pkg/collector/builds/files
 	go run ./pkg/collector/builds/gen.go -version $(VERSION) -commit $(COMMIT)
 
 test: ## Run unit tests
