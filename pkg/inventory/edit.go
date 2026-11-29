@@ -22,6 +22,12 @@ func AppendTargets(src []byte, targets []Target, comments [][]string) ([]byte, e
 	if err := yaml.Unmarshal(src, &doc); err != nil {
 		return nil, fmt.Errorf("parse inventory: %w", err)
 	}
+	// A file saved with CRLF (Windows editors) gets CRLF on the new lines
+	// too, so it does not end up with mixed line endings.
+	nl := "\n"
+	if bytes.Contains(src, []byte("\r\n")) {
+		nl = "\r\n"
+	}
 	lines := strings.SplitAfter(string(src), "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -91,15 +97,15 @@ func AppendTargets(src []byte, targets []Target, comments [][]string) ([]byte, e
 	}
 	out := slices.Clone(lines[:insert])
 	if n := len(out); n > 0 && !strings.HasSuffix(out[n-1], "\n") {
-		out[n-1] += "\n"
+		out[n-1] += nl
 	}
 	if n := len(out); n > 0 && strings.TrimSpace(out[n-1]) != "" && strings.TrimSpace(out[n-1]) != "targets:" && header == "" {
-		out = append(out, "\n")
+		out = append(out, nl)
 	}
-	out = append(out, b.String())
+	out = append(out, strings.ReplaceAll(b.String(), "\n", nl))
 	if insert < len(lines) {
 		if strings.TrimSpace(lines[insert]) != "" {
-			out = append(out, "\n")
+			out = append(out, nl)
 		}
 		out = append(out, lines[insert:]...)
 	}

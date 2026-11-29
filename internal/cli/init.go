@@ -49,7 +49,10 @@ func newInitCmd(o *options) *cobra.Command {
 same way: add, change or remove device types and their logins, change the
 ranges, sweep again and review what is new or gone, add or remove targets
 and sites. Only the lines that change are rewritten, so comments and hand
-edits in navigator.yaml stay; nothing is saved before you see the diff.
+edits in navigator.yaml stay; nothing is saved to it before you see the
+diff, and not at all if the file changed on disk meanwhile. Removing a
+site and changing the project's description or default site apply at
+once.
 
 --save-answers writes what you chose to a file (references only, never a
 secret); --answers replays such a file without asking anything, on this
@@ -87,7 +90,8 @@ func editCmd(o *options, use, short string, site bool) *cobra.Command {
 		Long: `Change a site step by step, as nav init --edit does: device types and their
 logins, sweep ranges, a new sweep to review, targets, host keys and the
 project's sites. Only the lines that change in navigator.yaml are
-rewritten, and nothing is saved before you see the diff.`,
+rewritten, and nothing is saved to it before you see the diff (removing a
+site and changing the project's details apply at once).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			project, siteName := o.projectFlag, o.siteFlag
@@ -472,8 +476,15 @@ func profileText(p inventory.Profile) string {
 	return strings.Join(parts, ", ")
 }
 
-// writeFile replaces path atomically, keeping its mode.
-func writeFile(path string, b []byte) error {
+// writeFile replaces path atomically, keeping its mode (0600 for a new
+// file). A symlink is followed, so the file it points at is replaced and
+// the link stays a link.
+func writeFile(path string, b []byte) (err error) {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	mode := os.FileMode(0o600)
 	if st, err := os.Stat(path); err == nil {
 		mode = st.Mode().Perm()
@@ -481,13 +492,31 @@ func writeFile(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".nav-tmp"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
+	// A temp file of its own in the same directory: two runs never share
+	// one, and the rename stays on one file system.
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.nav-tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+		}
+	}()
+	if _, err := f.Write(b); err != nil {
 		return err
 	}
-	return nil
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	// CreateTemp makes it 0600; widen it to the old file's mode only now
+	// (on Windows this sets just the read-only flag).
+	if err := os.Chmod(f.Name(), mode); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }

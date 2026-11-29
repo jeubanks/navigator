@@ -99,7 +99,10 @@ change the sweep ranges, sweep again and review what is new or gone, add
 or remove targets, trust host keys, and add or remove sites. It only
 rewrites the lines that change, so your comments and hand edits in
 `navigator.yaml` survive, and it shows you the diff before it saves
-anything.
+anything to it. If the file changed on disk while the editor was open (by
+hand, or by another nav), it saves nothing and tells you; run it again.
+Removing a site and changing the project's description or default site
+are not part of that save: they apply as soon as you confirm them.
 
 In the TUI, `w` does the same.
 
