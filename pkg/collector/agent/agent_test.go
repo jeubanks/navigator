@@ -63,7 +63,7 @@ func TestResolv(t *testing.T) {
 
 func TestRunUnknownKindAndDeadline(t *testing.T) {
 	req := protocol.Request{Tasks: []protocol.Task{{ID: "x", Kind: "format-disk"}, {ID: "c", Kind: protocol.KindCgroup, PIDs: []int{1}}}}
-	resp := Run(context.Background(), FS(t.TempDir()), req, protocol.Build{Version: "dev"})
+	resp := Run(context.Background(), FS(t.TempDir()), req, protocol.Build{Version: "dev"}, nil)
 	if resp.Proto != protocol.Version || len(resp.Results) != 2 || resp.Results[0].OK || !resp.Results[1].OK {
 		t.Fatalf("resp = %+v", resp)
 	}
@@ -73,7 +73,7 @@ func TestRunUnknownKindAndDeadline(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	resp = Run(ctx, FS(t.TempDir()), req, protocol.Build{})
+	resp = Run(ctx, FS(t.TempDir()), req, protocol.Build{}, nil)
 	if !resp.Truncated || len(resp.Results) != 1 {
 		t.Errorf("cancelled run = %+v", resp)
 	}
@@ -109,7 +109,7 @@ func TestReadMounts(t *testing.T) {
 	write(t, root, "/proc/300/comm", "nginx\n")
 	write(t, root, "/proc/300/cgroup", "0::/system.slice/docker-015d74948fe0abc.scope\n")
 	write(t, root, "/proc/400/mountinfo", "1 0 253:0 / / rw - xfs /dev/root rw\n")
-	res := readMounts(context.Background(), FS(root), 0)
+	res := readMounts(context.Background(), FS(root), 0, nil)
 	if res.Scanned != 5 || len(res.Namespaces) != 1 {
 		t.Fatalf("res = %+v", res)
 	}

@@ -50,25 +50,18 @@ func statsBlocks(ms string, points map[string]bool) string {
 }
 
 // readMounts finds the other mount namespaces with network mounts.
-func readMounts(ctx context.Context, fs FS, sample int) protocol.MountsResult {
+// scan is from Prepare, taken before the sandbox; nil scans now.
+func readMounts(ctx context.Context, fs FS, sample int, scan *mntScan) protocol.MountsResult {
 	var res protocol.MountsResult
-	res.HostInode, _ = nsInode(fs.path("/proc/self/ns/mnt"))
-	entries, err := os.ReadDir(fs.path("/proc"))
-	if err != nil {
-		return res
+	if scan == nil {
+		scan = scanMountNS(fs)
 	}
+	res.HostInode, res.Scanned = scan.host, scan.scanned
 	byNS := map[uint64][]int{}
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
+	for pid, ino := range scan.byPID {
+		if ino != res.HostInode {
+			byNS[ino] = append(byNS[ino], pid)
 		}
-		res.Scanned++
-		ino, err := nsInode(fs.path("/proc/" + e.Name() + "/ns/mnt"))
-		if err != nil || ino == res.HostInode {
-			continue
-		}
-		byNS[ino] = append(byNS[ino], pid)
 	}
 	inodes := make([]uint64, 0, len(byNS))
 	for ino := range byNS {

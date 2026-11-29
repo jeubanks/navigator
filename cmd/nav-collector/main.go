@@ -45,6 +45,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 65
 	}
 	agent.Harden()
+	// Namespace and root handles first: once Landlock is on, even root
+	// may not open another process's /proc/<pid>/ns/* or root.
+	pre := agent.Prepare("", req)
+	defer pre.Close()
 	// From here on the kernel forbids the collector any file write and,
 	// on Linux 6.7 and later, any TCP socket.
 	sb, lockErr := agent.Lockdown()
@@ -72,7 +76,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	deadline := time.Now().Add(timeoutFor(req, time.Now()))
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	resp := agent.Run(ctx, "", req, build)
+	resp := agent.Run(ctx, "", req, build, pre)
 	resp.Sandbox = sandbox
 	out := encode(resp, limits.MaxOutputMB<<20)
 	if _, err := stdout.Write(out); err != nil {

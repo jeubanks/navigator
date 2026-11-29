@@ -22,7 +22,17 @@ import (
 // RESOLVE_IN_ROOT, Linux 5.6), opened non-blocking, and read only when it
 // is a regular file. Older kernels get no symlinks at all.
 func readResolv(root, rel string) *protocol.DNS {
-	f, err := openInRoot(root, rel)
+	dir, err := openRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = unix.Close(dir) }()
+	return readResolvAt(dir, rel)
+}
+
+// readResolvAt is readResolv under an open root directory.
+func readResolvAt(dir int, rel string) *protocol.DNS {
+	f, err := openAt(dir, rel)
 	if err != nil {
 		return nil
 	}
@@ -35,12 +45,13 @@ func readResolv(root, rel string) *protocol.DNS {
 
 const resolvFlags = unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC
 
-func openInRoot(root, rel string) (*os.File, error) {
-	dir, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = unix.Close(dir) }()
+// openRoot opens a directory to resolve paths under.
+func openRoot(root string) (int, error) {
+	return unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+}
+
+// openAt opens rel under dir without leaving dir.
+func openAt(dir int, rel string) (*os.File, error) {
 	fd, err := unix.Openat2(dir, rel, &unix.OpenHow{
 		Flags:   resolvFlags,
 		Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
@@ -51,7 +62,7 @@ func openInRoot(root, rel string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.NewFile(uintptr(fd), filepath.Join(root, rel)), nil //nolint:gosec // fd from open
+	return os.NewFile(uintptr(fd), rel), nil //nolint:gosec // fd from open
 }
 
 // openNoSymlinks walks rel from dir one component at a time, refusing
