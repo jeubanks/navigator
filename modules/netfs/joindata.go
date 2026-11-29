@@ -106,7 +106,7 @@ func (h *host) attachJoin(out []module.CheckResult, latency module.CheckResult) 
 		if sb := s.samba; sb != nil && sb.present && sb.conf != nil {
 			d.Shares = map[string]joinShare{}
 			for _, name := range sb.conf.Shares() {
-				p := sb.conf[name]
+				p := sb.conf.Share(name)
 				d.Shares[name] = joinShare{Path: p["path"], ReadOnly: !strings.EqualFold(p["read only"], "no") && !netfs.Yes(p["writable"]) && !netfs.Yes(p["writeable"])}
 			}
 			d.SMBMin = firstNonEmpty(sb.conf.Global("server min protocol"), sb.conf.Global("min protocol"))

@@ -200,3 +200,51 @@ func TestTestparm(t *testing.T) {
 		t.Errorf("sessions = %+v %v", ss, err)
 	}
 }
+
+// /etc/exports may spell a space as \040, as etab does: both must decode
+// to the same path or drift checks see two different exports.
+func TestExportsOctalEscapes(t *testing.T) {
+	conf := ParseExports("/srv/my\\040data 10.0.0.0/24(rw)\n")
+	etab := ParseEtab("/srv/my\\040data\t10.0.0.0/24(rw,sync)\n")
+	if len(conf) != 1 || conf[0].Path != "/srv/my data" {
+		t.Fatalf("exports = %+v", conf)
+	}
+	if d := Diff(conf, etab); len(d) != 0 {
+		t.Errorf("diff = %v", d)
+	}
+}
+
+func TestPseudoRoot(t *testing.T) {
+	if p := PseudoRoot(ParseEtab("/srv/nfs/data\t*(rw)\n/srv/nfs\t*(rw,fsid=0)\n")); p != "/srv/nfs" {
+		t.Errorf("fsid=0 root = %q", p)
+	}
+	if p := PseudoRoot(ParseExports("/exports *(ro,fsid=root)\n")); p != "/exports" {
+		t.Errorf("fsid=root root = %q", p)
+	}
+	if p := PseudoRoot(ParseExports("/srv *(rw,fsid=1)\n")); p != "" {
+		t.Errorf("fsid=1 root = %q", p)
+	}
+}
+
+// testparm prints a share parameter set in [global] only there; every
+// share inherits it unless it sets its own, under any synonym.
+func TestSmbConfShareInheritsGlobal(t *testing.T) {
+	c := ParseTestparm("[global]\n\tread only = No\n\tguest ok = Yes\n\tsecurity = USER\n[a]\n\tpath = /srv/a\n[b]\n\tpath = /srv/b\n\twriteable = No\n\tpublic = No\n")
+	a := c.Share("A")
+	if a["read only"] != "No" || a["guest ok"] != "Yes" || a["path"] != "/srv/a" {
+		t.Errorf("a = %v", a)
+	}
+	b := c.Share("b")
+	if _, ok := b["read only"]; ok || b["writeable"] != "No" {
+		t.Errorf("b's writeable must replace [global]'s read only: %v", b)
+	}
+	if _, ok := b["guest ok"]; ok || b["public"] != "No" {
+		t.Errorf("b's public must replace [global]'s guest ok: %v", b)
+	}
+	if c.Share("none") != nil {
+		t.Error("a missing share has parameters")
+	}
+	if _, ok := c["a"]["read only"]; ok {
+		t.Error("Share changed the parsed section")
+	}
+}

@@ -74,6 +74,17 @@ timeout and leaves `df` stuck in `D` state. Phase S1 fixes this first:
 glusterfs`, and space on network file systems is reported only from the
 server side, or by an explicit per-mount probe.
 
+**Paths nav picks by name.** Export and share paths and SMB credentials
+files are skipped when their text lies under a network mount point, but
+a symlink into a mount passes that test. So the commands that resolve
+them (`test -d`, `ls -Zd`, `df -l`, `stat`), and `net ads testjoin`, run
+under `timeout -k 2` when the host has coreutils `timeout`: 10 seconds
+for a path, 30 for the join test. A path that does not answer is
+reported as not read instead of missing. This bounds the wait whenever
+the kernel lets the stuck process be killed (NFS RPC waits can be,
+since Linux 2.6.25); when it cannot, the target timeout still ends
+nav's side.
+
 ## Data sources
 
 All of these are read with plain SSH. "root" marks what needs sudo.
@@ -343,7 +354,7 @@ vars:
   # netfs_probe_reachability: true   # TCP connect and NULL RPC to each server
   # netfs_probe_mounts: []       # mounts nav may stat (opt-in; see the hung-mount rule)
   # netfs_read_probe: {}         # {path: ..., mb: 64}: read-only throughput test
-  # netfs_ignore_mounts: []      # mount point patterns to leave out
+  # netfs_ignore_mounts: []      # mount point patterns to leave out, in containers too
 ```
 
 Root is needed for `exportfs -v`, `/proc/fs/cifs/DebugData` on newer
@@ -499,11 +510,14 @@ controller.
   server name (inventory name or address, FQDN, any of its addresses);
   a loopback mount belongs to its own host.
 - **Checks**, on the client: `netfs.export-match` (the server still
-  exports the path or one above it, its client list admits this client by
-  `clientaddr`, address, network, name or wildcard, a read-only export is
-  not mounted read-write, and the mount's `sec` is allowed; netgroups are
-  not judged), `netfs.share-match` (the share exists and is not read only
-  under a read-write mount), `netfs.version-match` (the mount uses the
+  exports the path or one above it, NFSv4 paths taken relative to an
+  `fsid=0` export and a mount above the exports read as the pseudo file
+  system, its client list admits this client by `clientaddr` (only that
+  address when the mount has one), else address, network, name or
+  wildcard, a read-only export is not mounted read-write, and the mount's
+  `sec` is allowed; netgroups are not judged), `netfs.share-match` (the
+  share, the first part of the mount's path, exists and is not read only
+  under a read-write mount, with `[global]` settings inherited), `netfs.version-match` (the mount uses the
   newest NFS version the server offers), `netfs.idmap-match` (Kerberos
   mounts only), `netfs.clock` (over 60 s warns, over 300 s fails), and,
   with a saved map, `netfs.path-mtu` (the shortest path of links between

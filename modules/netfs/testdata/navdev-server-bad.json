@@ -35,18 +35,6 @@
     "command -v bash \u003e/dev/null 2\u003e\u00261 \u0026\u0026 command -v timeout \u003e/dev/null 2\u003e\u00261 || { echo 'noprobe'; exit 0; }; s=$(date +%s%N); if timeout 2 bash -c 'exec 3\u003c\u003e/dev/tcp/127.0.0.1/2049' 2\u003e/dev/null; then r=ok; else r=fail; fi; echo \"127.0.0.1 2049 $r $(( ($(date +%s%N) - s) / 1000000 ))\"; s=$(date +%s%N); if timeout 2 bash -c 'exec 3\u003c\u003e/dev/tcp/127.0.0.1/445' 2\u003e/dev/null; then r=ok; else r=fail; fi; echo \"127.0.0.1 445 $r $(( ($(date +%s%N) - s) / 1000000 ))\";": {
       "stdout": "127.0.0.1 2049 ok 12\n127.0.0.1 445 ok 12\n"
     },
-    "df -P -B1 -l '/srv/nfs/navtest'": {
-      "stdout": "Filesystem              1-blocks       Used   Available Capacity Mounted on\n/dev/mapper/rlm-root 75094818816 4354347008 70740471808       6% /\n"
-    },
-    "df -P -B1 -l '/srv/smb/navtest'": {
-      "stdout": "Filesystem              1-blocks       Used   Available Capacity Mounted on\n/dev/mapper/rlm-root 75094818816 4354351104 70740467712       6% /\n"
-    },
-    "for p in '/srv/nfs/navbad' '/srv/nfs/navgone' '/srv/nfs/navlater' '/srv/nfs/navtest'; do if [ -d \"$p\" ]; then echo \"dir $(ls -Zd \"$p\" 2\u003e/dev/null | awk '{print $1}') $p\"; else echo \"missing - $p\"; fi; done": {
-      "stdout": "missing - /srv/nfs/navbad\nmissing - /srv/nfs/navgone\nmissing - /srv/nfs/navlater\ndir unconfined_u:object_r:var_t:s0 /srv/nfs/navtest\n"
-    },
-    "for p in '/srv/smb/navtest'; do if [ -d \"$p\" ]; then echo \"dir $(ls -Zd \"$p\" 2\u003e/dev/null | awk '{print $1}') $p\"; else echo \"missing - $p\"; fi; done": {
-      "stdout": "dir unconfined_u:object_r:samba_share_t:s0 /srv/smb/navtest\n"
-    },
     "getenforce 2\u003e/dev/null; getsebool nfs_export_all_rw nfs_export_all_ro 2\u003e/dev/null; true": {
       "stdout": "Enforcing\nnfs_export_all_rw --\u003e on\nnfs_export_all_ro --\u003e on\n"
     },
@@ -79,6 +67,18 @@
     },
     "systemctl show -p Id -p LoadState -p ActiveState rpcbind.service rpc-statd.service nfs-idmapd.service rpc-gssd.service gssproxy.service 2\u003e/dev/null; true": {
       "stdout": "Id=rpcbind.service\nLoadState=loaded\nActiveState=active\n\nId=rpc-statd.service\nLoadState=loaded\nActiveState=active\n\nId=nfs-idmapd.service\nLoadState=loaded\nActiveState=active\n\nId=rpc-gssd.service\nLoadState=loaded\nActiveState=inactive\n\nId=gssproxy.service\nLoadState=loaded\nActiveState=active\n"
+    },
+    "t=; command -v timeout \u003e/dev/null 2\u003e\u00261 \u0026\u0026 t=\"timeout -k 2 10\"; $t df -P -B1 -l '/srv/nfs/navtest'": {
+      "stdout": "Filesystem              1-blocks       Used   Available Capacity Mounted on\n/dev/mapper/rlm-root 75094818816 4354347008 70740471808       6% /\n"
+    },
+    "t=; command -v timeout \u003e/dev/null 2\u003e\u00261 \u0026\u0026 t=\"timeout -k 2 10\"; $t df -P -B1 -l '/srv/smb/navtest'": {
+      "stdout": "Filesystem              1-blocks       Used   Available Capacity Mounted on\n/dev/mapper/rlm-root 75094818816 4354351104 70740467712       6% /\n"
+    },
+    "t=; command -v timeout \u003e/dev/null 2\u003e\u00261 \u0026\u0026 t=\"timeout -k 2 10\"; for p in '/srv/nfs/navbad' '/srv/nfs/navgone' '/srv/nfs/navlater' '/srv/nfs/navtest'; do $t test -d \"$p\"; r=$?; if [ $r -eq 0 ]; then echo \"dir $($t ls -Zd \"$p\" 2\u003e/dev/null | awk '{print $1}') $p\"; elif [ $r -ge 124 ]; then echo \"timeout - $p\"; else echo \"missing - $p\"; fi; done": {
+      "stdout": "missing - /srv/nfs/navbad\nmissing - /srv/nfs/navgone\nmissing - /srv/nfs/navlater\ndir unconfined_u:object_r:var_t:s0 /srv/nfs/navtest\n"
+    },
+    "t=; command -v timeout \u003e/dev/null 2\u003e\u00261 \u0026\u0026 t=\"timeout -k 2 10\"; for p in '/srv/smb/navtest'; do $t test -d \"$p\"; r=$?; if [ $r -eq 0 ]; then echo \"dir $($t ls -Zd \"$p\" 2\u003e/dev/null | awk '{print $1}') $p\"; elif [ $r -ge 124 ]; then echo \"timeout - $p\"; else echo \"missing - $p\"; fi; done": {
+      "stdout": "dir unconfined_u:object_r:samba_share_t:s0 /srv/smb/navtest\n"
     },
     "testparm -s --suppress-prompt": {
       "stdout": "# Global parameters\n[global]\n\tprintcap name = cups\n\tsecurity = USER\n\tworkgroup = SAMBA\n\tidmap config * : backend = tdb\n\tcups options = raw\n\tinclude = /etc/samba/usershares.conf\n\n\n[homes]\n\tbrowseable = No\n\tcomment = Home Directories\n\tinherit acls = Yes\n\tread only = No\n\tvalid users = %S %D%w%S\n\n\n[printers]\n\tbrowseable = No\n\tcomment = All Printers\n\tcreate mask = 0600\n\tpath = /var/tmp\n\tprintable = Yes\n\n\n[print$]\n\tcomment = Printer Drivers\n\tcreate mask = 0664\n\tdirectory mask = 0775\n\tforce group = printadmin\n\tpath = /var/lib/samba/drivers\n\twrite list = printadmin root\n\n\n[navtest]\n\tpath = /srv/smb/navtest\n\tread only = No\n\tvalid users = john\n",
