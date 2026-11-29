@@ -250,6 +250,18 @@ func exportFor(exports []netfs.Export, remote string) []netfs.Export {
 	return out
 }
 
+// exportsBelow are the exports under dir, which NFSv4 reaches through the
+// pseudo file system above them.
+func exportsBelow(exports []netfs.Export, dir string) []netfs.Export {
+	var out []netfs.Export
+	for _, e := range exports {
+		if dir == "/" || strings.HasPrefix(e.Path, strings.TrimSuffix(dir, "/")+"/") {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // allows reports whether an export entry admits a client with these
 // addresses and names; ok is false for netgroups nav cannot resolve.
 func allows(e netfs.Export, addrs []netip.Addr, names []string) (yes, ok bool) {
@@ -283,14 +295,34 @@ func matchExport(v *verdict, where string, client, server side, m joinMount) {
 		v.add(module.StatusWarn, "%s: %s exports nothing nav could read", where, server.name())
 		return
 	}
-	cands := exportFor(server.data.Exports, m.Remote)
+	pseudo := false
+	remote, v4 := m.Remote, m.Type == "nfs4" || strings.HasPrefix(m.Version, "4")
+	if root := netfs.PseudoRoot(server.data.Exports); v4 && root != "" {
+		// NFSv4 paths are relative to the fsid=0 export.
+		remote = path.Join(root, m.Remote)
+	}
+	cands := exportFor(server.data.Exports, remote)
+	if len(cands) == 0 && remote != m.Remote {
+		// A server path given in full: judge it as it is.
+		remote = m.Remote
+		cands = exportFor(server.data.Exports, remote)
+	}
+	if len(cands) == 0 && v4 {
+		// Above every export is the server's NFSv4 pseudo file system,
+		// which a client may mount to reach the exports under it.
+		if below := exportsBelow(server.data.Exports, remote); len(below) > 0 {
+			cands, pseudo = below, true
+		}
+	}
 	if len(cands) == 0 {
 		v.add(module.StatusFail, "%s: %s does not export %s (any longer): the next mount fails, and the current one may be stale", where, server.name(), m.Remote)
 		return
 	}
+	// clientaddr= is the address the client uses for this mount; any
+	// other address (a container bridge, say) proves nothing.
 	addrs := client.addrs()
-	if ip, err := netip.ParseAddr(m.ClientAddr); err == nil {
-		addrs = append([]netip.Addr{ip}, addrs...)
+	if ip, err := netip.ParseAddr(m.ClientAddr); err == nil && !ip.IsUnspecified() {
+		addrs = []netip.Addr{ip}
 	}
 	names := []string{client.target.Name, client.data.FQDN}
 	var hit *netfs.Export
@@ -308,9 +340,14 @@ func matchExport(v *verdict, where string, client, server side, m joinMount) {
 	switch {
 	case hit == nil && unknown:
 		return // a netgroup nav cannot expand may allow it
+	case hit == nil && pseudo:
+		v.add(module.StatusFail, "%s: no export under %s lists this client's addresses: a remount would be refused", where, remote)
+		return
 	case hit == nil:
 		v.add(module.StatusFail, "%s: export %s does not list this client's addresses: a remount would be refused", where, cands[0].Path)
 		return
+	case pseudo:
+		return // the pseudo file system is read-only and has no sec of its own
 	}
 	if !m.ReadOnly && hit.Has("ro") {
 		v.add(module.StatusWarn, "%s is mounted read-write but %s exports %s read-only to it: writes fail", where, server.name(), hit.Path)
@@ -355,13 +392,15 @@ func matchShare(v *verdict, where string, server side, m joinMount) {
 		v.add(module.StatusWarn, "%s: no Samba configuration read on %s (another SMB server?)", where, server.name())
 		return
 	}
-	sh, ok := server.data.Shares[strings.ToLower(m.Remote)]
+	// //server/share/sub/dir mounts a directory inside the share.
+	name, _, _ := strings.Cut(strings.Trim(m.Remote, "/"), "/")
+	sh, ok := server.data.Shares[strings.ToLower(name)]
 	if !ok {
-		v.add(module.StatusFail, "%s: %s has no share [%s]", where, server.name(), m.Remote)
+		v.add(module.StatusFail, "%s: %s has no share [%s]", where, server.name(), name)
 		return
 	}
 	if sh.ReadOnly && !m.ReadOnly {
-		v.add(module.StatusWarn, "%s is mounted read-write but [%s] is read only on %s", where, m.Remote, server.name())
+		v.add(module.StatusWarn, "%s is mounted read-write but [%s] is read only on %s", where, name, server.name())
 	}
 }
 

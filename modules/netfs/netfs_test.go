@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jeubanks/navigator/pkg/collector/protocol"
 	"github.com/jeubanks/navigator/pkg/module"
 	pkg "github.com/jeubanks/navigator/pkg/netfs"
 )
@@ -159,6 +160,29 @@ func TestOptionsAndFstabChecks(t *testing.T) {
 	}
 	if l := h.checkLocking(); l.Status != module.StatusFail || !strings.Contains(l.Message, "rpc-statd is inactive") {
 		t.Errorf("locking: %s %s", l.Status, l.Message)
+	}
+	// Units not read (nil) is not rpc-statd missing.
+	h.units = nil
+	if l := h.checkLocking(); l.Status != module.StatusSkip {
+		t.Errorf("locking without units: %s %s", l.Status, l.Message)
+	}
+}
+
+// A host whose only NFS mounts are in a container still reads the client
+// units, so locking and Kerberos are judged on what runs.
+func TestNamespaceOnlyClientReadsUnits(t *testing.T) {
+	rec := loadRecording(t, "navdev-server")
+	tr := &replay{rec: rec}
+	h := &host{unavailable: map[string]string{}}
+	h.addNamespaces(protocol.MountsResult{Namespaces: []protocol.MountNS{
+		{PIDs: []int{900}, Cgroup: "/system.slice/docker-015d74948fe0aaaa.scope", Mountinfo: "60 50 0:99 / /data rw - nfs nas:/data rw,vers=3,addr=10.1.1.5\n"},
+	}})
+	if l := h.checkLocking(); l.Status != module.StatusSkip {
+		t.Errorf("locking before units are read: %s %s", l.Status, l.Message)
+	}
+	h.readUnits(context.Background(), exec{tr: tr})
+	if l := h.checkLocking(); l.Status != module.StatusPass {
+		t.Errorf("locking with rpc-statd active: %s %s", l.Status, l.Message)
 	}
 }
 

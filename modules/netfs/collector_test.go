@@ -49,6 +49,24 @@ func TestAddNamespaces(t *testing.T) {
 	}
 }
 
+// netfs_ignore_mounts holds for namespaces too: the host's ignored mount
+// copied into a service's namespace, and a namespace mount the patterns
+// name, stay out.
+func TestAddNamespacesIgnore(t *testing.T) {
+	h := &host{unavailable: map[string]string{}, ignore: []string{"/scratch*"}, ignoredDevs: map[string]bool{"0:78": true}}
+	h.addNamespaces(protocol.MountsResult{Namespaces: []protocol.MountNS{
+		{PIDs: []int{776}, Comm: "systemd-userdbd", Mountinfo: "61 50 0:78 / /mnt/ignored rw - nfs4 nas:/ignored rw,vers=4.2\n"},
+		{PIDs: []int{900}, Comm: "sleep", Mountinfo: "62 50 0:80 / /scratch1 rw - nfs4 nas:/s rw,vers=4.2\n" +
+			"63 50 0:81 / /data rw - nfs4 nas:/data rw,vers=4.2\n"},
+	}})
+	if len(h.mounts) != 1 || h.mounts[0].MountPoint != "/data" {
+		t.Errorf("mounts = %+v", h.mounts)
+	}
+	if h.collector.Namespaces != 1 {
+		t.Errorf("namespaces = %d", h.collector.Namespaces)
+	}
+}
+
 func TestStatPathsSkipHungServers(t *testing.T) {
 	h := &host{mounts: pkg.ParseMountinfo("1 0 0:1 / /a rw - nfs4 s1:/a rw,addr=10.0.0.1\n2 0 0:2 / /b rw - nfs4 s2:/b rw,addr=10.0.0.2\n")}
 	h.events = pkg.ParseKlog("1795911610 h kernel: nfs: server s2 not responding, still trying\n")

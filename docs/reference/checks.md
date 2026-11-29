@@ -462,7 +462,8 @@ server (add `nofail`, `_netdev` or `x-systemd.automount`).
 #### nfs.locking
 **Fails** when NFSv3 mounts use network locking but `rpc-statd` is not
 running: locks fail or hang. Start `rpc-statd`, or mount with `nolock`
-if nothing needs locks.
+if nothing needs locks. Mounts found only inside containers count too.
+**Skips** when nav could not read the systemd units.
 
 #### nfs.idmap
 **Warns** when NFSv4 with Kerberos is in use and the `Domain` in
@@ -472,7 +473,8 @@ up as `nobody`.
 #### nfs.kerberos
 **Fails** when `sec=krb5` is used but `/etc/krb5.keytab` is missing or
 `rpc-gssd`/`gssproxy` is not running. **Warns** when the clock is not
-synchronized (Kerberos fails beyond 5 minutes of skew).
+synchronized (Kerberos fails beyond 5 minutes of skew). The helpers are
+not judged when nav could not read the systemd units.
 
 #### nfs.server-reachable
 **Fails** when a TCP connect to the server fails, or the server accepts
@@ -482,14 +484,18 @@ the connection but its NFS service does not answer.
 
 #### nfs.server-running
 **Fails** when `/etc/exports` exports paths but `nfs-server` is not
-active. **Warns** when NFSv3 is served without `rpcbind`.
+active. **Warns** when NFSv3 is served without `rpcbind`. Notes what nav
+could not read, including an export path that did not answer within 10
+seconds (a symlink into a hung network mount, say).
 
 #### nfs.exports
 **Fails** on `no_root_squash` to many clients, read-write to everyone,
 and paths that do not exist. **Warns** on read-write or `no_root_squash`
 to networks wider than `nfs_export_max_prefix` (/24), `insecure`,
 `async` (acknowledged writes lost on a crash), exporting `/`, and
-re-exported network file systems.
+re-exported network file systems. Paths written with octal escapes
+(`\040` for a space) in `/etc/exports` are decoded, as in etab. A path
+that did not answer in time is not called missing.
 
 #### nfs.exports-drift
 **Warns** when `/etc/exports` and what the kernel serves differ. Run
@@ -549,7 +555,8 @@ As `nfs.fstab`, for SMB mounts.
 
 #### samba.running
 **Fails** when shares are configured but `smbd` is not running, or a
-domain member's `winbind` is down.
+domain member's `winbind` is down. Notes what nav could not read,
+including a share path that did not answer within 10 seconds.
 
 #### samba.config
 **Fails** on `testparm` errors and settings that allow SMB1. **Warns** on
@@ -559,7 +566,10 @@ domain member's `winbind` is down.
 **Fails** on a share path that does not exist, or a share guests can
 write to. **Warns** on guest shares with `map to guest = bad user`,
 `force user = root`, and share paths SELinux will not let smbd read
-(`chcon -t samba_share_t` or `semanage fcontext`).
+(`chcon -t samba_share_t` or `semanage fcontext`). Share settings made
+in `[global]` (`read only = no`, `guest ok = yes`) count for every share
+that does not set its own; `testparm -s` prints them only under
+`[global]`.
 
 #### samba.encryption
 **Warns** when a share in `samba_require_encrypt_shares` is not
@@ -567,7 +577,8 @@ encrypted, or a client is connected over SMB1.
 
 #### samba.domain
 **Fails** when the trust with the domain controller (`wbinfo -t`) or
-`net ads testjoin` fails. **Warns** when the clock is not synchronized.
+`net ads testjoin` fails. **Warns** when the clock is not synchronized,
+or `net ads testjoin` did not answer within 30 seconds.
 
 #### samba.firewall
 **Fails** when firewalld or ufw is active and SMB (445) is not allowed.
@@ -585,11 +596,17 @@ the same run.
 #### netfs.export-match
 **Fails** when the server no longer exports the path, the export does not
 list this client, or the mount's `sec=` is not allowed. **Warns** when a
-read-write mount is exported read-only to it.
+read-write mount is exported read-only to it. When the mount has
+`clientaddr=`, only that address is matched against the export's
+clients. For NFSv4, paths are relative to an export with `fsid=0` (or
+`fsid=root`) when there is one, and a mount of a directory above the
+exports (`server:/`) is the server's pseudo file system: it passes when
+an export under it lists this client.
 
 #### netfs.share-match
 **Fails** when the Samba server has no such share. **Warns** when a
-read-write mount is a read-only share.
+read-write mount is a read-only share. A mount of a directory inside a
+share (`//server/share/sub`) is matched on the share.
 
 #### netfs.version-match
 **Warns** when a mount uses an older NFS version than both ends support.

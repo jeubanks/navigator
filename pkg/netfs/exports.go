@@ -76,8 +76,9 @@ func ParseEtab(s string) []Export {
 }
 
 // ParseExports reads /etc/exports syntax: a path (quoted if it has
-// spaces), an optional "-defaults", then clients with options in
-// parentheses; backslash continues a line.
+// spaces, or with octal escapes such as \040 as etab writes them), an
+// optional "-defaults", then clients with options in parentheses;
+// backslash continues a line.
 func ParseExports(s string) []Export {
 	var out []Export
 	s = strings.ReplaceAll(s, "\\\n", " ")
@@ -98,7 +99,7 @@ func ParseExports(s string) []Export {
 		if len(rest) == 0 {
 			rest = []string{"*"} // a path alone is exported to everyone
 		}
-		out = append(out, parseClients(path, rest, defaults)...)
+		out = append(out, parseClients(unescape(path), rest, defaults)...)
 	}
 	return out
 }
@@ -135,6 +136,18 @@ func parseClients(path string, fields []string, defaults map[string]string) []Ex
 		out = append(out, Export{Path: path, Client: client, Options: o})
 	}
 	return out
+}
+
+// PseudoRoot is the path of the export marked fsid=0 (or fsid=root), the
+// root of the NFSv4 namespace that v4 clients' paths are relative to; ""
+// when no export is.
+func PseudoRoot(exports []Export) string {
+	for _, e := range exports {
+		if f, ok := e.Options["fsid"]; ok && (f == "0" || f == "root") {
+			return e.Path
+		}
+	}
+	return ""
 }
 
 // ParseVersions reads /proc/fs/nfsd/versions: "+3 +4 +4.1 +4.2 -2".
