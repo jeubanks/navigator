@@ -174,16 +174,16 @@ func TestStore(t *testing.T) {
 
 func TestFlatKeysListsByIdentity(t *testing.T) {
 	a := flat(map[string]any{
-		"units": []string{"a.service", "b.service"},
-		"links": []map[string]any{{"local": "ether1", "peer": "sw2", "seen": "t1"}, {"local": "ether2", "peer": "sw3", "seen": "t1"}},
-		"fs":    []map[string]any{{"mountpoint": "/", "size": 10}},
-		"mem":   7206736,
+		"units":     []string{"a.service", "b.service"},
+		"neighbors": []map[string]any{{"local": "ether1", "peer": "sw2", "seen": "t1"}, {"local": "ether2", "peer": "sw3", "seen": "t1"}},
+		"fs":        []map[string]any{{"mountpoint": "/", "size": 10}},
+		"mem":       7206736,
 	})
 	b := flat(map[string]any{
-		"units": []string{"new.service", "a.service", "b.service"},
-		"links": []map[string]any{{"local": "ether0", "peer": "sw1", "seen": "t2"}, {"local": "ether1", "peer": "sw2", "seen": "t2"}, {"local": "ether2", "peer": "sw3", "seen": "t2"}},
-		"fs":    []map[string]any{{"mountpoint": "/", "size": 10}},
-		"mem":   7206736,
+		"units":     []string{"new.service", "a.service", "b.service"},
+		"neighbors": []map[string]any{{"local": "ether0", "peer": "sw1", "seen": "t2"}, {"local": "ether1", "peer": "sw2", "seen": "t2"}, {"local": "ether2", "peer": "sw3", "seen": "t2"}},
+		"fs":        []map[string]any{{"mountpoint": "/", "size": 10}},
+		"mem":       7206736,
 	})
 	if a["mem"] != "7206736" || a["fs[/].size"] != "10" {
 		t.Errorf("flat = %v", a)
@@ -195,13 +195,23 @@ func TestFlatKeysListsByIdentity(t *testing.T) {
 			t.Errorf("unexpected %+v", c)
 		}
 	}
-	// One unit and one link (two keys: local, peer) were added; the
-	// links' seen times are volatile.
+	// One unit and one neighbour (two keys: local, peer) were added; the
+	// neighbours' seen times are volatile.
 	if len(ch) != 3 {
 		t.Errorf("changes = %+v", ch)
 	}
 	if !matchAny([]string{"units"}, "units[x.y.service]") || !matchAny([]string{"system.kernel"}, "system.kernel") ||
 		matchAny([]string{"service"}, "units[x.service.y]") {
 		t.Error("matchAny on labels")
+	}
+	// Learned MAC and ARP tables, and the links built from them, churn on
+	// a live switch; DNS per-link settings on Linux are not left out.
+	for _, k := range []string{"bridge_hosts[ether12#62].mac", "arp[10.0.10.5].mac", "fdb[3].port", "links[~73ad6527].a.device"} {
+		if !matchAny(Volatile, k) {
+			t.Errorf("%s is not volatile", k)
+		}
+	}
+	if matchAny(Volatile, "network.dns.links.eth0") {
+		t.Error("network.dns.links.eth0 is volatile")
 	}
 }

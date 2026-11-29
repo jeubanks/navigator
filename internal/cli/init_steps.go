@@ -38,6 +38,10 @@ type wizard struct {
 	date  string
 	// keys are host keys chosen for trust, written once the site exists.
 	keys []hostKey
+	// outside are devices the sweep heard (MikroTik MNDP announces itself
+	// across the segment) whose addresses are outside the ranges asked
+	// for. They are shown but never become targets.
+	outside []discovery.Candidate
 }
 
 type hostKey struct {
@@ -435,20 +439,49 @@ func (z *wizard) sweep(inv *inventory.Inventory, types []module.SetupSpec) (clai
 	prefixes = discovery.Prefixes(plan.ranges)
 	pl := &discovery.Planner{Inventory: &quiet, Scope: prefixes, Ignore: ignore, Mapped: map[string]bool{}, Network: z.a.Network, Date: z.date}
 	out := pl.Plan(discovery.Candidates(res.Hosts, nil))
+	z.outside = nil
 	for _, p := range out.Proposals {
+		if !inRanges(prefixes, p.Candidate) {
+			z.outside = append(z.outside, p.Candidate)
+			continue
+		}
 		if s, ok := setup.TypeFor(types, p.Candidate.Platform); ok {
 			claim = append(claim, found{p: p, spec: s})
 		} else {
 			other = append(other, p.Candidate)
 		}
 	}
-	other = append(other, out.Unsupported...)
-	z.say("%d of %d addresses answered", len(res.Hosts), res.Addresses)
+	for _, c := range out.Unsupported {
+		if inRanges(prefixes, c) {
+			other = append(other, c)
+		}
+	}
+	answered := 0
+	for _, h := range res.Hosts {
+		if prefixes.Contains(h.Address) {
+			answered++
+		}
+	}
+	z.say("%d of %d addresses answered", answered, res.Addresses)
 	return claim, other, seen, prefixes, nil
+}
+
+// inRanges reports whether one of c's addresses is inside the swept
+// ranges. A candidate with no address at all (heard by MAC only) is
+// outside: nav cannot say it belongs to them.
+func inRanges(ranges discovery.Scope, c discovery.Candidate) bool {
+	return slices.ContainsFunc(c.Addresses, ranges.Contains)
 }
 
 // review shows what the sweep found and returns the devices to keep.
 func (z *wizard) review(claim []found, other []discovery.Candidate) ([]found, error) {
+	if n := len(z.outside); n > 0 {
+		var names []string
+		for _, c := range z.outside {
+			names = append(names, dash(firstAddr(c))+" "+c.Name)
+		}
+		z.say("%d device(s) outside the sweep ranges announced themselves (MikroTik MNDP) and are not added: %s", n, strings.Join(names, ", "))
+	}
 	if len(claim)+len(other) == 0 {
 		z.say("the sweep found no new devices")
 		return nil, nil
@@ -510,6 +543,13 @@ func (z *wizard) review(claim []found, other []discovery.Candidate) ([]found, er
 		}
 	}
 	return keep, nil
+}
+
+func firstAddr(c discovery.Candidate) string {
+	if len(c.Addresses) > 0 {
+		return c.Addresses[0]
+	}
+	return ""
 }
 
 func deviceText(c discovery.Candidate) string {

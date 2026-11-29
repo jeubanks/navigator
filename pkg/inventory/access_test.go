@@ -231,3 +231,45 @@ discovery:
 		t.Errorf("snmp refs = %v %v", refs, names)
 	}
 }
+
+// A remote target with no transport anywhere goes over SSH, and profiles
+// bound to ssh then apply to it.
+func TestRemoteAddressDefaultsToSSH(t *testing.T) {
+	inv, err := Parse([]byte(`
+access:
+  linux:
+    match: {platform: linux}
+    transport: ssh
+    user: ops
+targets:
+  - {name: web-1, kind: host, platform: linux, address: 10.0.10.11}
+  - {name: k8s, kind: cluster, platform: kubernetes, kubeconfig: ~/.kube/config}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Target{}
+	for _, tg := range inv.Targets {
+		got[tg.Name] = tg
+	}
+	if w := got["web-1"]; w.Transport != "ssh" || w.User != "ops" {
+		t.Errorf("web-1: transport %q user %q, want ssh and ops", w.Transport, w.User)
+	}
+	if got["k8s"].Transport != "" {
+		t.Errorf("cluster transport %q, want none", got["k8s"].Transport)
+	}
+	inv, err = Parse([]byte(`
+targets:
+  - {name: web-1, kind: host, platform: linux, address: 10.0.10.11}
+  - {name: me, kind: host, platform: linux, address: localhost}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if me := inv.Targets[1]; me.Transport != "" {
+		t.Errorf("localhost transport %q, want none (local)", me.Transport)
+	}
+	if w := inv.Targets[0]; w.Transport != "ssh" || w.Origins["transport"] != OriginRemoteSSH {
+		t.Errorf("transport %q from %q", w.Transport, w.Origins["transport"])
+	}
+}

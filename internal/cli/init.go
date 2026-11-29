@@ -313,6 +313,9 @@ func (z *wizard) maybeFirstRun(note string) error {
 		}
 	}
 	if !run {
+		if name == "-" {
+			name = "day0"
+		}
 		z.say("next: nav check, then nav baseline save %s", name)
 		return nil
 	}

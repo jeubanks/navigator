@@ -17,6 +17,7 @@ import (
 	"github.com/jeubanks/navigator/pkg/drift"
 	"github.com/jeubanks/navigator/pkg/engine"
 	"github.com/jeubanks/navigator/pkg/inventory"
+	"github.com/jeubanks/navigator/pkg/module"
 	"github.com/jeubanks/navigator/pkg/output"
 	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/workspace"
@@ -228,11 +229,12 @@ their check results and the maps. Each of <from> and <to> is one of:
   <file>   a saved baseline, run or map file
 
 <to> defaults to live. When <from> is a baseline and <to> is live, the
-baseline's targets are read again unless a selection flag is given. Only
-what both sides captured is compared.
+baseline's targets are read again unless a selection flag is given; a
+selection narrows both sides to those targets. Only what both sides
+captured is compared.
 
-Facts that change on their own (uptime, counters, usage) are left out;
---all keeps them, and --ignore or drift.ignore in the inventory leaves out
+Facts that change on their own (uptime, counters, usage, learned MAC and
+ARP tables) are left out; --all keeps them, and --ignore or drift.ignore in the inventory leaves out
 more. Exit code 2 when anything changed, so CI can fail on drift.`,
 		Example: `  nav diff before-upgrade
   nav diff before-upgrade after-upgrade
@@ -263,7 +265,7 @@ more. Exit code 2 when anything changed, so CI can fail on drift.`,
 	f.StringVar(&df.baseline, "baseline", "", "baseline to compare from (same as the first argument)")
 	f.StringSliceVar(&df.sections, "only", nil, "compare only these: config, facts, checks, map")
 	f.StringSliceVar(&df.ignore, "ignore", nil, "fact key patterns to leave out (repeatable), on top of drift.ignore and the volatile ones")
-	f.BoolVar(&df.all, "all", false, "keep facts that change on their own (uptime, counters, usage)")
+	f.BoolVar(&df.all, "all", false, "keep facts that change on their own (uptime, counters, usage, MAC and ARP tables)")
 	f.BoolVar(&df.messages, "messages", false, "also report check messages that changed while the status stayed the same")
 	return cmd
 }
@@ -321,6 +323,23 @@ func (o *options) diff(ctx context.Context, timeoutSet, selected bool, df *diffF
 	} else if b, bLabel, err = o.loadState(to); err != nil {
 		return nil, err
 	}
+	if selected {
+		// A selection narrows both sides, so targets left out are not
+		// reported as removed.
+		targets, err := df.run.sel.selection()
+		if err != nil {
+			return nil, err
+		}
+		picked, err := inv.Select(targets)
+		if err != nil {
+			return nil, err
+		}
+		names := map[string]bool{}
+		for _, t := range picked {
+			names[t.Name] = true
+		}
+		a, b = narrowState(a, names), narrowState(b, names)
+	}
 	rep := drift.Compare(a, b, drift.Options{
 		Sections: sections,
 		Ignore:   append(slices.Clone(inv.Drift.Ignore), df.ignore...),
@@ -329,6 +348,43 @@ func (o *options) diff(ctx context.Context, timeoutSet, selected bool, df *diffF
 	})
 	rep.From, rep.To = aLabel, bLabel
 	return rep, nil
+}
+
+// narrowState keeps the parts of st about the named targets. Results
+// about no single target (map:<network>, ntp:<scope>) keep only their
+// checks about those targets. Maps are kept whole.
+func narrowState(st *drift.State, names map[string]bool) *drift.State {
+	out := &drift.State{Maps: st.Maps}
+	for _, t := range st.Targets {
+		if names[t.Name] {
+			out.Targets = append(out.Targets, t)
+		}
+	}
+	keep := func(rs []engine.Result) []engine.Result {
+		if rs == nil {
+			return nil
+		}
+		kept := []engine.Result{}
+		for _, r := range rs {
+			if names[r.Target] {
+				kept = append(kept, r)
+				continue
+			}
+			var checks []module.CheckResult
+			for _, c := range r.Checks {
+				if names[c.Target] {
+					checks = append(checks, c)
+				}
+			}
+			if len(checks) > 0 {
+				r.Checks = checks
+				kept = append(kept, r)
+			}
+		}
+		return kept
+	}
+	out.Facts, out.Checks = keep(st.Facts), keep(st.Checks)
+	return out
 }
 
 // liveNotNeeded reports whether a diff can run without an inventory:

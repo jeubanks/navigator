@@ -144,7 +144,15 @@ type layer struct {
 const (
 	OriginTarget   = "target"
 	OriginDefaults = "defaults"
+	// OriginRemoteSSH: a remote address and no transport set anywhere.
+	OriginRemoteSSH = "remote address (ssh)"
 )
+
+// remoteAddress reports whether addr names another machine: set, and not
+// localhost, which the local transport reads.
+func remoteAddress(addr string) bool {
+	return addr != "" && addr != "localhost" && addr != "local"
+}
 
 // layers returns the profiles that apply to t, highest tier first, then
 // by name. Named profiles come from t.Access.
@@ -266,6 +274,11 @@ func (inv *Inventory) Resolve(t Target) (Target, error) {
 			t.Transport, org["transport"] = "snmp", "platform snmp"
 		case inv.Defaults.Transport != "":
 			t.Transport, org["transport"] = inv.Defaults.Transport, OriginDefaults
+		case remoteAddress(t.Address) && t.Kind != KindCluster && t.Platform != "kubernetes":
+			// A remote host or switch with no transport anywhere: SSH is
+			// what nav reaches Linux and RouterOS with, so use it rather
+			// than fail at dial time.
+			t.Transport, org["transport"] = "ssh", OriginRemoteSSH
 		}
 	}
 	snmp := t.Transport == "snmp"

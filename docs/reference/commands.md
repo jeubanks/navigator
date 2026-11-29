@@ -284,10 +284,10 @@ Each side is a baseline name, `live` (read the devices now; the default
 |--------|------|
 | `--only config,facts,checks,map` | compare only these sections |
 | `--ignore <pattern>` | leave out fact keys matching this (repeatable) |
-| `--all` | keep facts that change on their own (uptime, counters, usage) |
+| `--all` | keep facts that change on their own (uptime, counters, usage, MAC and ARP tables) |
 | `--messages` | also report check messages that changed while the status did not |
 | `--baseline <name>` | same as the first argument |
-| selection options | which targets to read for `live` |
+| selection options | compare only these targets (and read them for `live`) |
 
 Exit code 2 when anything changed.
 

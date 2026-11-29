@@ -335,8 +335,8 @@ discovery:
     - 10.0.99.0/28
 
 # nav diff and nav baseline: facts that change on their own (uptime,
-# counters, usage) are always left out unless --all; these patterns leave
-# out more. A pattern without a dot matches any one segment of a dotted
+# counters, usage, learned MAC and ARP tables) are always left out unless
+# --all; these patterns leave out more. A pattern without a dot matches any one segment of a dotted
 # fact key; with a dot it matches the whole key. --ignore adds more for
 # one run.
 drift:

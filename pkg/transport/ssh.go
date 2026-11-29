@@ -659,6 +659,20 @@ func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
 
 // run executes cmd with stdin as its standard input (closed when empty).
 func (t *sshTransport) run(ctx context.Context, cmd, stdin string) (Result, error) {
+	res, err := t.runOnce(ctx, cmd, stdin)
+	var missing *ssh.ExitMissingError
+	if stdin == "" && errors.As(err, &missing) && ctx.Err() == nil {
+		// The session closed without an exit status: sshd tore it down
+		// (seen once on a Rocky host with three modules reading at
+		// once), so the command's output cannot be trusted. Commands
+		// without stdin are read-only, so run it again once. Commands
+		// with stdin (sudo passwords, the collector) are not repeated.
+		res, err = t.runOnce(ctx, cmd, stdin)
+	}
+	return res, err
+}
+
+func (t *sshTransport) runOnce(ctx context.Context, cmd, stdin string) (Result, error) {
 	select {
 	case t.conn.sem <- struct{}{}:
 	case <-ctx.Done():
