@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -109,12 +110,27 @@ func AppendTargets(src []byte, targets []Target, comments [][]string) ([]byte, e
 	return res, nil
 }
 
+// commentText makes c safe to write after "# " on one line. Comments
+// can carry text a device sent over the network (an MNDP board name, an
+// SNMP sysDescr); a line break in it would end the comment and let the
+// rest be read as YAML, a whole extra target included. Every control
+// character and every character YAML or a terminal treats as a line
+// break becomes a space.
+func commentText(c string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r == '\ufeff' {
+			return ' '
+		}
+		return r
+	}, c)
+}
+
 // renderTarget writes one target as a block list item.
 func renderTarget(t Target, comments []string, indent string) string {
 	var b strings.Builder
 	in := indent + "  "
 	for _, c := range comments {
-		b.WriteString(indent + "# " + c + "\n")
+		b.WriteString(indent + "# " + commentText(c) + "\n")
 	}
 	field := func(k, v string) {
 		if v != "" {

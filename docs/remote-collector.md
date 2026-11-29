@@ -310,6 +310,8 @@ embedded, cache, download (only if allowed), else fall back to plain SSH.
   "proto": "nav.collector/v1",
   "nav_version": "0.9.0",
   "deadline": "2026-11-28T21:05:00Z",
+  "timeout_ms": 57000,
+  "sandbox": "warn",
   "limits": {"max_rss_mb": 256, "max_output_mb": 32, "procs": 1, "workers": 4},
   "redact_env": true,
   "tasks": [
@@ -461,7 +463,7 @@ Production hosts first. Defaults, all overridable by `collector:` settings:
 
 | Limit | Default | How |
 |-------|---------|-----|
-| Wall time | 60s, and always less than the target's timeout | deadline in the request; the collector exits at it; `timeout -s KILL` wrapper when present; nav's context end kills the SSH session |
+| Wall time | 60s (at most 10m), and always less than the target's timeout | `timeout_ms` in the request, counted on the target's own clock so clock skew does not matter (`deadline`, nav's clock, is only for older collectors); the collector exits at it; `timeout -s KILL` wrapper when present; nav's context end kills the SSH session |
 | CPU | 1 OS thread for Go code, nice 19, idle IO class | `GOMAXPROCS`, `nice`, `ionice -c3` |
 | Memory | soft 64 MiB, hard 256 MiB | `GOMEMLIMIT`; a watchdog reads `/proc/self/statm` and exits with partial output past the hard limit |
 | Output | 32 MiB | the collector stops adding results and sets `truncated` |
@@ -964,13 +966,30 @@ plan/apply phase's audit trail.
   writing, truncating, renaming or removing any file, and on Landlock ABI
   4 and later (Linux 6.7+) no TCP bind or connect. Reads (`/proc`, `/sys`,
   netlink, `setns`, `statfs`, the read probe's `O_DIRECT` reads) still
-  work. The response says what was enforced (`landlock ABI 6: no file
-  writes, no TCP` on navdev) and nav keeps it in the collector facts; on a
-  kernel without Landlock the collector runs as before and says so. A
-  test re-executes itself under Landlock on navdev and checks that a write,
-  a remove and a TCP listen are refused while a read works. A seccomp
-  filter was not added: Landlock already covers what the collector must
-  never do.
+  work. On ABI 6 it also scopes abstract unix sockets to itself (the
+  signal scope is left off: before Linux 6.15 it blocks the signals
+  `AllThreadsSyscall` sends between the collector's own threads). The response says what was enforced (`landlock ABI 6: no file
+  writes, no TCP, no abstract sockets` on navdev), with each
+  gap spelled out on older kernels, and nav keeps it in the collector
+  facts. The `container.collector-sandbox` and `netfs.collector-sandbox`
+  checks warn when a run had no Landlock at all. `collector_sandbox`
+  sets the policy: `warn` (default: run with whatever the kernel gives),
+  `files` (refuse, exit 95, without the file rules) or `full` (also
+  without TCP rules, so Linux 6.7+). A test re-executes itself under
+  Landlock on navdev and checks that a write, a remove and a TCP listen
+  are refused while a read works.
+  What Landlock does not cover, even at full strength: connecting to
+  pathname unix sockets (`/var/run/docker.sock`, D-Bus, systemd), UDP,
+  raw and netlink sockets, signals, `ptrace`, `mount` and `execve`. A root
+  collector that was hijacked could still use those, so "no writes" means
+  no writes through the file system. A seccomp allow-list is the
+  follow-up that would close them.
+- **Container files are read inside the container's root.** The one file
+  read through `/proc/<pid>/root` (`etc/resolv.conf`) is opened with
+  `openat2(RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS)`, non-blocking, and
+  read only when it is a regular file, so a container's absolute symlink
+  cannot point the root collector at host files and a FIFO cannot hang
+  it. Kernels before 5.6 walk the path refusing every symlink.
 - **containerd and CRI-O** (Kubernetes nodes) through `crictl` with an
   explicit `--runtime-endpoint` on `/run/containerd/containerd.sock` or
   `/run/crio/crio.sock`, as root: `version`, `ps -a`, `pods` and `images`,

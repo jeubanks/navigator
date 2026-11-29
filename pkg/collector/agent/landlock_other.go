@@ -5,4 +5,4 @@ package agent
 import "errors"
 
 // Lockdown needs Linux's Landlock.
-func Lockdown() (string, error) { return "", errors.New("landlock is Linux only") }
+func Lockdown() (Sandbox, error) { return Sandbox{}, errors.New("landlock is Linux only") }

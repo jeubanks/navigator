@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"encoding/binary"
 	"fmt"
 	"net/netip"
@@ -65,9 +64,9 @@ func enterAndRead(fs FS, pid int) protocol.Netns {
 	}
 	root := "/"
 	if pid != 0 {
-		root = "/proc/" + strconv.Itoa(pid) + "/root/"
+		root = "/proc/" + strconv.Itoa(pid) + "/root"
 	}
-	ns.DNS = readResolv(fs.path(root + "etc/resolv.conf"))
+	ns.DNS = readResolv(fs.path(root), "etc/resolv.conf")
 	return ns
 }
 
@@ -226,14 +225,4 @@ func dumpRoutes(names map[int]string) ([]protocol.Route, error) {
 		out = append(out, r)
 	}
 	return out, nil
-}
-
-// readResolv parses resolv.conf; nil when unreadable.
-func readResolv(path string) *protocol.DNS {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	return parseResolv(bufio.NewScanner(f))
 }

@@ -128,7 +128,11 @@ What happens on the host:
 - It runs at `nice 19`, with a memory cap (`collector_max_memory_mb`,
   256) and a time limit (`collector_timeout`, 60s).
 - It runs under Landlock, so the kernel itself forbids it from writing
-  any file or opening any TCP connection.
+  any file and, on Linux 6.7 and later, from opening any TCP connection.
+  Older kernels (RHEL 9, Ubuntu 22.04, Debian 12) give the file rules
+  only; a kernel without Landlock gives none, and the
+  `*.collector-sandbox` checks warn. Set `collector_sandbox: files` (or
+  `full`, for TCP too) to make the collector refuse to run without them.
 - It runs as root through sudo when you allow sudo
   (`collector_run_as: auto`, the default), else as the login user and
   reads what that user can.
@@ -180,4 +184,5 @@ vars:
   collector_max_memory_mb: 256
   collector_cpus: 1
   collector_nice: 19
+  collector_sandbox: warn            # warn, files or full
 ```

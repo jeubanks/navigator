@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeubanks/navigator/pkg/collector"
 	"github.com/jeubanks/navigator/pkg/container"
 	"github.com/jeubanks/navigator/pkg/module"
 )
@@ -77,6 +78,9 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 		h.checkDisk(ctx, x, floatVar(vars, "fs_warn_pct", defaultFSWarnPct), floatVar(vars, "fs_fail_pct", defaultFSFailPct)),
 		h.checkLogs(ctx, x, intVar(vars, "container_log_max_mb", defaultLogMaxMB)),
 	)
+	if h.collector.Ran {
+		out = append(out, sandboxCheck("container.collector-sandbox", h.collector.Sandbox))
+	}
 	h.attachJoin(out)
 	return out, nil
 }
@@ -897,4 +901,13 @@ func (h *host) checkCVEs(reports []string, failAt, warnAt string) module.CheckRe
 		}
 	}
 	return v.result("container.image-cves", fmt.Sprintf("%d running images scanned, none at %s or worse", scanned, warnAt))
+}
+
+// sandboxCheck reports how the kernel confined the collector.
+func sandboxCheck(id, sandbox string) module.CheckResult {
+	warn, msg := collector.SandboxVerdict(sandbox)
+	if warn {
+		return module.CheckResult{ID: id, Status: module.StatusWarn, Message: msg}
+	}
+	return module.CheckResult{ID: id, Status: module.StatusPass, Message: msg}
 }

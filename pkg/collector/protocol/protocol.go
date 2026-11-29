@@ -64,15 +64,34 @@ const (
 	ExitNoDir     = 97 // no writable directory that allows exec
 	ExitIntegrity = 98 // upload size or checksum wrong
 	ExitBadSource = 96
+	ExitSandbox   = 95 // the kernel cannot give the sandbox the request requires
 )
+
+// Sandbox policies (vars.collector_sandbox).
+const (
+	SandboxWarn  = "warn"  // run whatever Landlock gives; checks warn about gaps
+	SandboxFiles = "files" // refuse to run without Landlock's file rules
+	SandboxFull  = "full"  // refuse to run without file and TCP rules (Linux 6.7+)
+)
+
+// MaxTimeout bounds a request's timeout.
+const MaxTimeout = 10 * time.Minute
 
 // Request is what nav asks for.
 type Request struct {
-	Proto      string    `json:"proto"`
-	NavVersion string    `json:"nav_version"`
-	Deadline   time.Time `json:"deadline"`
-	Limits     Limits    `json:"limits"`
-	Tasks      []Task    `json:"tasks"`
+	Proto      string `json:"proto"`
+	NavVersion string `json:"nav_version"`
+	// Deadline is nav's clock and only for collectors that predate
+	// TimeoutMS: the target's clock may be off, so a deadline from nav
+	// can be already past there.
+	Deadline time.Time `json:"deadline"`
+	// TimeoutMS is how long the collector may run, from when it starts.
+	TimeoutMS int64 `json:"timeout_ms,omitempty"`
+	// Sandbox is the policy: SandboxWarn (default), SandboxFiles or
+	// SandboxFull.
+	Sandbox string `json:"sandbox,omitempty"`
+	Limits  Limits `json:"limits"`
+	Tasks   []Task `json:"tasks"`
 }
 
 // Limits bound the collector on the target.

@@ -47,9 +47,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	agent.Harden()
 	// From here on the kernel forbids the collector any file write and,
 	// on Linux 6.7 and later, any TCP socket.
-	sandbox, err := agent.Lockdown()
-	if err != nil {
-		sandbox = "none: " + err.Error()
+	sb, lockErr := agent.Lockdown()
+	sandbox := sb.String()
+	if lockErr != nil {
+		sandbox = "none: " + lockErr.Error()
+	}
+	if err := agent.CheckSandbox(req.Sandbox, sb, lockErr); err != nil {
+		_, _ = fmt.Fprintln(stderr, "nav-collector:", err)
+		return protocol.ExitSandbox
 	}
 	limits := req.Limits
 	if limits.Procs > 0 {
@@ -64,10 +69,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	debug.SetMemoryLimit(int64(limits.MaxRSSMB) << 20 / 4)
 	go agent.Watchdog(int64(limits.MaxRSSMB)<<20, stderr)
 
-	deadline := req.Deadline
-	if deadline.IsZero() || time.Until(deadline) > 10*time.Minute {
-		deadline = time.Now().Add(60 * time.Second)
-	}
+	deadline := time.Now().Add(timeoutFor(req, time.Now()))
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	resp := agent.Run(ctx, "", req, build)
@@ -80,6 +82,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return protocol.ExitTruncated
 	}
 	return protocol.ExitOK
+}
+
+// timeoutFor is how long to run. TimeoutMS counts from now on this
+// host's clock, so a skewed clock does not matter; an old nav's absolute
+// Deadline is the fallback. Either is capped at protocol.MaxTimeout, and
+// nothing usable means 60 seconds.
+func timeoutFor(req protocol.Request, now time.Time) time.Duration {
+	d := 60 * time.Second
+	switch {
+	case req.TimeoutMS > 0:
+		d = time.Duration(req.TimeoutMS) * time.Millisecond
+	case !req.Deadline.IsZero() && req.Deadline.After(now):
+		d = req.Deadline.Sub(now)
+	}
+	return min(d, protocol.MaxTimeout)
 }
 
 func readRequest(path string, stdin io.Reader) (protocol.Request, error) {

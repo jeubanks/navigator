@@ -15,7 +15,8 @@ const PolicyDeny = "deny"
 
 // Plan is how the collector should run for a target, from its vars:
 // collector_push, collector_run_as, collector_dir, collector_timeout,
-// collector_max_memory_mb, collector_cpus, collector_nice.
+// collector_max_memory_mb, collector_cpus, collector_nice,
+// collector_sandbox.
 type Plan struct {
 	Push   bool
 	Why    string // when not pushing: why not
@@ -37,6 +38,12 @@ func PlanFor(vars map[string]any, uid int, sudo bool, navVersion string) Plan {
 		return Plan{Why: "collector_push is off"}
 	}
 	p := Plan{Push: true}
+	sandbox := strings.ToLower(str(vars["collector_sandbox"]))
+	switch sandbox {
+	case "", protocol.SandboxWarn, protocol.SandboxFiles, protocol.SandboxFull:
+	default:
+		return Plan{Why: fmt.Sprintf("collector_sandbox %q is not warn, files or full", sandbox)}
+	}
 	switch strings.ToLower(str(vars["collector_run_as"])) {
 	case "root":
 		if uid != 0 && !sudo {
@@ -56,6 +63,7 @@ func PlanFor(vars map[string]any, uid int, sudo bool, navVersion string) Plan {
 		Timeout:    duration(vars["collector_timeout"], 60*time.Second),
 		NavVersion: navVersion,
 		Nice:       num(vars["collector_nice"], 19),
+		Sandbox:    sandbox,
 		Limits: protocol.Limits{
 			MaxRSSMB:    num(vars["collector_max_memory_mb"], 256),
 			MaxOutputMB: 32,
