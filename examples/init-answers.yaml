@@ -21,8 +21,8 @@ sweep: true                        # sweep now (no logins)
 devices:
   linux:
     user: admin
-    credentials: file:~/.ssh/id_ed25519   # agent, file:<key>, keyring:<name>, password, env:<VAR>
-    become_credentials: password          # empty, password, keyring:<name>, ssh, env:<VAR>
+    credentials: file:~/.ssh/id_ed25519   # agent, file:<key>, keyring:<name>, password (env:<VAR> is SNMP/API only)
+    become_credentials: password          # empty, password, keyring:<name> or ssh
     # vars.sudo: "true"                   # only without become_credentials: passwordless sudo -n
     discover: "false"                     # true: nav discover may log in to new Linux hosts
   routeros:
