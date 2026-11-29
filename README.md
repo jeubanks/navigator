@@ -287,10 +287,8 @@ prompts for the sudo password of every selected SSH target.
 embeds it; a plain `go build ./cmd/nav` has no collector (set
 `NAV_COLLECTOR_DIR` to a directory of `nav-collector-linux-<arch>` builds).
 `make ci` is the gate before anything lands on `develop`: the tests, then
-golangci-lint as Linux, macOS and Windows. `make pack` builds the amd64, arm64
-and ppc64le collectors and a signed collector pack in `dist/` (it needs
-`NAV_COLLECTOR_SIGNING_KEY`); `nav collector list | import | fetch |
-verify` manage packs on a controller.
+golangci-lint as Linux, macOS and Windows. `nav collector list` and `nav collector
+verify` show and check the embedded collector builds.
 
 ```sh
 make test     # unit tests

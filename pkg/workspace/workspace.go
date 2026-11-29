@@ -81,14 +81,11 @@ type Policy struct {
 	// CollectorPush: deny forbids copying and running nav-collector on
 	// this project's targets. Empty or allow leaves it to the inventory.
 	CollectorPush string `json:"collector_push,omitempty" yaml:"collector_push,omitempty"`
-	// CollectorDownload: deny forbids fetching collector packs during runs
-	// in this project (nav collector import still works).
-	CollectorDownload string `json:"collector_download,omitempty" yaml:"collector_download,omitempty"`
 }
 
 // Validate checks the policy's values.
 func (p Policy) Validate() error {
-	for k, v := range map[string]string{"collector_push": p.CollectorPush, "collector_download": p.CollectorDownload} {
+	for k, v := range map[string]string{"collector_push": p.CollectorPush} {
 		switch v {
 		case "", PolicyAllow, PolicyDeny:
 		default:

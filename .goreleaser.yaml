@@ -1,16 +1,10 @@
 version: 2
 
 # nav-collector (docs/remote-collector.md): the linux amd64 and arm64
-# builds are embedded in nav; they and ppc64le go into the signed
-# collector pack attached to the release. Signing needs the release key:
-#   NAV_COLLECTOR_SIGNING_KEY  base64 Ed25519 seed (keep secret)
-#   NAV_COLLECTOR_PUBLIC_KEY   its public half, compiled into nav
-# (go run ./pkg/collector/builds/gen.go -keygen makes a pair).
+# builds are embedded in nav.
 before:
   hooks:
     - go run ./pkg/collector/builds/gen.go -version {{.Version}} -commit {{.ShortCommit}}
-    - mkdir -p dist
-    - go run ./pkg/collector/builds/gen.go -all -version {{.Version}} -commit {{.ShortCommit}} -out dist/collectors -pack dist/nav-collectors_{{.Version}}.tar.gz -sign-key env:NAV_COLLECTOR_SIGNING_KEY
 
 builds:
   - main: ./cmd/nav
@@ -21,7 +15,6 @@ builds:
     flags: [-trimpath, -tags=embedcollector]
     ldflags:
       - -s -w
-      - -X github.com/jeubanks/navigator/pkg/collector.PackPublicKey={{.Env.NAV_COLLECTOR_PUBLIC_KEY}}
       - -X github.com/jeubanks/navigator/internal/version.Version={{.Version}}
       - -X github.com/jeubanks/navigator/internal/version.Commit={{.ShortCommit}}
       - -X github.com/jeubanks/navigator/internal/version.Date={{.Date}}
@@ -35,12 +28,6 @@ archives:
 
 checksum:
   name_template: checksums.txt
-  extra_files:
-    - glob: dist/nav-collectors_*.tar.gz
-
-release:
-  extra_files:
-    - glob: dist/nav-collectors_*.tar.gz
 
 changelog:
   sort: asc

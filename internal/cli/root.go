@@ -212,9 +212,6 @@ func (o *options) applyPolicy(inv *inventory.Inventory) error {
 		if p.Policy.CollectorPush == workspace.PolicyDeny {
 			set("collector_policy")
 		}
-		if p.Policy.CollectorDownload == workspace.PolicyDeny {
-			set("collector_download_policy")
-		}
 	}
 	return nil
 }

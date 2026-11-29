@@ -56,8 +56,6 @@ func PlanFor(vars map[string]any, uid int, sudo bool, navVersion string) Plan {
 		Timeout:    duration(vars["collector_timeout"], 60*time.Second),
 		NavVersion: navVersion,
 		Nice:       num(vars["collector_nice"], 19),
-		Download:   vars["collector_download"] == true && str(vars["collector_download_policy"]) != PolicyDeny,
-		PackURL:    str(vars["collector_pack_url"]),
 		Limits: protocol.Limits{
 			MaxRSSMB:    num(vars["collector_max_memory_mb"], 256),
 			MaxOutputMB: 32,

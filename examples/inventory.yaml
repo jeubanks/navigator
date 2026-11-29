@@ -108,9 +108,6 @@ access:
       # collector_max_memory_mb: 256 # hard memory limit; a quarter of it is the soft limit
       # collector_cpus: 1            # GOMAXPROCS
       # collector_nice: 19
-      # collector_download: false    # fetch this nav's collector pack from GitHub during a run when no
-      #                              # build is at hand (else: nav collector fetch, or import for air gaps)
-      # collector_pack_url: ""       # where packs come from; {version} is replaced
       # NFS client checks (module netfs; defaults shown). nav never opens a path on
       # a network mount: a hung hard mount would block it, unkillably.
       # netfs_sample_s: 5            # seconds between two mountstats readings; 0 off

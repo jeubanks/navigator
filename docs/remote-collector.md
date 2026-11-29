@@ -1,7 +1,7 @@
 # Container analysis and the remote collector
 
 Status: phases C1 (containers without push), C2 (the collector) and C3
-(packaging and integrity) are built; see [What C1 built](#what-c1-built),
+(packaging) are built; see [What C1 built](#what-c1-built),
 [What C2 built](#what-c2-built) and [What C3 built](#what-c3-built). C4
 onwards is design.
 
@@ -201,8 +201,7 @@ uname -sm; getconf LONG_BIT 2>/dev/null; cat /proc/sys/kernel/osrelease
 |------------|-------|-------|
 | `x86_64` | linux/amd64 | GOAMD64=v1, so it runs on any x86-64 CPU |
 | `aarch64`, `arm64` | linux/arm64 | Also used on Raspberry Pi OS 32-bit userland on a 64-bit kernel: a static binary needs only the kernel |
-| `ppc64le` | linux/ppc64le | Collector pack only (see below) |
-| `armv7l`, `armv6l`, `armv8l`, `i686`, `riscv64`, `s390x` | none | Not built (out of scope): plain SSH only, with the reason |
+| `armv7l`, `armv6l`, `armv8l`, `i686`, `riscv64`, `ppc64le`, `s390x` | none | Not built (out of scope): plain SSH only, with the reason |
 | anything else, or not Linux | none | Fall back to plain SSH and say why |
 
 The kernel must be 3.2 or newer for current Go. Older kernels (RHEL 6)
@@ -265,8 +264,8 @@ Decisions from this:
 
 **Recommendation: B plus D, with C as an explicit command.**
 
-- Release builds of nav embed gzipped amd64 and arm64 collectors
-  (32-bit ARM was dropped from the plan, see [What C3 built](#what-c3-built)) with `//go:embed`, behind a build tag `embedcollector` so a
+- Release builds of nav embed gzipped amd64 and arm64 collectors (the
+  only supported platforms in the end, see [What C3 built](#what-c3-built)) with `//go:embed`, behind a build tag `embedcollector` so a
   plain `go build ./cmd/nav` or `go install` still compiles (it just has no
   embedded collectors and says so when a push is needed). `make build`
   builds the collectors first and sets the tag, so dev builds have them.
@@ -903,52 +902,30 @@ until a second module needs the collector.
 
 ## What C3 built
 
-- **Supported platforms: amd64, arm64 and ppc64le.** amd64 and arm64 are
-  embedded in nav; `pkg/collector/builds/gen.go -all` adds ppc64le (IBM
-  Power) for the pack. 32-bit ARM, 386, riscv64 and s390x are out of
-  scope: those hosts are read over plain SSH and the collector reports
-  why. `gen.go` fails if any build passes the 2.5 MB gzipped budget; they
-  are 1.15 to 1.27 MB gzipped each, and the pack is about 3.6 MB. Dropping
-  the embedded 32-bit ARM build also shrinks nav by about 1.2 MB.
-- **Signed packs.** `gen.go -pack ... -sign-key env:VAR|file:PATH` (or
-  `make pack`) writes `nav-collectors_<version>.tar.gz`: `manifest.json`
-  (version, commit, and per platform the file name, size and SHA-256 of the
-  binary), `manifest.json.sig` (Ed25519, base64) and the gzipped builds.
-  `gen.go -keygen` makes a key pair. nav compiles in the public half
-  (`pkg/collector.PackPublicKey`, set with `-ldflags -X` from
-  `NAV_COLLECTOR_PUBLIC_KEY`); a build without it trusts no pack.
-- **Verification**, offline and on every use: the signature over the
-  manifest bytes exactly as signed, then each build's size and SHA-256
-  after gunzip. A pack with a wrong key, an edited manifest, a swapped
-  build, no signature, an entry with a path, or more than 256 MB is
-  refused. Import keeps the signed manifest and signature next to the
-  builds, so the cache is verified again each time a build is taken from
-  it, and a file changed in the cache afterwards is caught.
-- **Cache and lookup.** Packs live in `<user cache>/navigator/collectors/
-  <version>/` (`NAV_COLLECTOR_CACHE` moves it), which is right on macOS,
-  Linux and Windows. A push now looks for a build in `NAV_COLLECTOR_DIR`,
-  then the embedded builds, then the cache for nav's own version; an
-  embedded or cached build must carry nav's version.
-- **Commands:** `nav collector list` (embedded and cached builds, with
-  their sizes, hashes and whether they verify), `nav collector import
-  <pack>` (the air-gapped path), `nav collector fetch [--version] [--url]`
-  (from the GitHub release by default) and `nav collector verify`.
-- **Downloads during a run** only with `collector_download: true`: when
-  no build is at hand nav fetches its own version's pack
-  (`collector_pack_url` overrides where from), verifies it, caches it and
-  carries on. A project can forbid it with `policy.collector_download:
-  deny` in `project.yaml`, as with `collector_push`.
-- **Release.** `.goreleaser.yaml` builds the embedded collectors and the
-  pack in its `before` hooks, builds nav with `-tags=embedcollector` and
-  the public key, and attaches the pack (with its checksum) to the
-  release. It needs `NAV_COLLECTOR_SIGNING_KEY` and
-  `NAV_COLLECTOR_PUBLIC_KEY` in the environment; there is no release
-  workflow in CI yet, so this runs where the release is cut.
+- **Supported platforms: amd64 and arm64, both embedded.** Hosts on any
+  other CPU (32-bit ARM, 386, riscv64, ppc64le, s390x) are out of scope:
+  nav reads them over plain SSH, and the collector reports that no build
+  exists for that CPU. arm64 also covers 64-bit kernels with a 32-bit
+  userland, since the collector is static.
+- **Builds.** `pkg/collector/builds/gen.go` (run by `make build` and by
+  goreleaser) builds both, gzips them, writes the manifest nav checks on
+  every push, and fails if a build passes the 2.5 MB gzipped budget. They
+  are 1.27 MB (amd64) and 1.15 MB (arm64) gzipped; nav is 18.0 MB with
+  both embedded.
+- **Release.** `.goreleaser.yaml` builds the collectors in a `before`
+  hook and builds nav with `-tags=embedcollector`, so every release
+  binary carries them. `nav collector list` shows the embedded builds and
+  their hashes (for allow-listing on customer hosts), and `nav collector
+  verify` checks them against the manifest.
+- **No packs.** With every supported build embedded there is nothing for a
+  separate pack to carry, so the signed-pack design above (Ed25519 packs,
+  a cache, `nav collector import` and `fetch`, `collector_download`) was
+  built, then removed again: no signing key to manage, no downloads, and
+  air-gapped sites need nothing but nav itself. It is in git history
+  (commit 9d0bdaa) if more platforms are ever needed.
 
-Not done in C3: qemu-user smoke tests of the non-native builds, and
-recording pushes in an audit log (that waits for the plan/apply phase's
-audit trail). The release signing key does not exist yet; see the
-question below.
+Not done: recording pushes in an audit log, which waits for the
+plan/apply phase's audit trail.
 
 ## Phased implementation plan
 

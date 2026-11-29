@@ -9,7 +9,7 @@ import (
 )
 
 // TestGoreleaserConfig keeps the release config parseable and wired to the
-// collector: embedded builds, the signing key and the pack.
+// collector builds it embeds.
 func TestGoreleaserConfig(t *testing.T) {
 	b, err := os.ReadFile("../../.goreleaser.yaml")
 	if err != nil {
@@ -19,7 +19,7 @@ func TestGoreleaserConfig(t *testing.T) {
 	if err := yaml.Unmarshal(b, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"-tags=embedcollector", "PackPublicKey={{.Env.NAV_COLLECTOR_PUBLIC_KEY}}", "-sign-key env:NAV_COLLECTOR_SIGNING_KEY", "dist/nav-collectors_*.tar.gz"} {
+	for _, want := range []string{"-tags=embedcollector", "go run ./pkg/collector/builds/gen.go"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf(".goreleaser.yaml lacks %q", want)
 		}

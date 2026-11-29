@@ -21,7 +21,6 @@ func TestParsePlatform(t *testing.T) {
 	for out, want := range map[string]string{
 		"Linux\nx86_64\n6.12.0\nhave=gzip\nhave=sha256sum\n": "amd64",
 		"Linux\naarch64\n6.1.0-rpi\nhave=gzip\n":             "arm64",
-		"Linux\nppc64le\n5.14.0\nhave=gzip\n":                "ppc64le",
 	} {
 		p, err := ParsePlatform(out)
 		if err != nil || p.GOARCH != want {
@@ -34,6 +33,7 @@ func TestParsePlatform(t *testing.T) {
 		"Linux\narmv7l\n5.15.0\nhave=gzip\n",
 		"Linux\ni686\n4.19.0\nhave=gzip\n",
 		"Linux\ns390x\n5.14.0\nhave=gzip\n",
+		"Linux\nppc64le\n5.14.0\nhave=gzip\n",
 		"Linux\nx86_64\n2.6.32-754.el6\nhave=gzip\n",
 		"Linux\nx86_64\n6.12.0\n",
 		"garbage",
@@ -49,7 +49,7 @@ func TestLookupFromDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "nav-collector-linux-arm64"), []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	b, err := Lookup("arm64", dir, "")
+	b, err := Lookup("arm64", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestLookupFromDir(t *testing.T) {
 	if err != nil || string(raw) != "binary" || b.Size != 6 || b.SHA256 != sha256hex([]byte("binary")) {
 		t.Errorf("build = %+v, %q, %v", b, raw, err)
 	}
-	if _, err := Lookup("amd64", dir, ""); !errors.Is(err, ErrNoBuild) {
+	if _, err := Lookup("amd64", dir); !errors.Is(err, ErrNoBuild) {
 		t.Errorf("missing build: %v", err)
 	}
 }
