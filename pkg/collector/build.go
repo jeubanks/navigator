@@ -34,35 +34,61 @@ type Build struct {
 var ErrNoBuild = errors.New("no nav-collector build")
 
 // Lookup finds the build for goarch: in dir (or $NAV_COLLECTOR_DIR) when
-// set, as nav-collector-linux-<arch> or the same with .gz, else the builds
-// embedded in nav. Embedded builds are checked against their manifest.
-func Lookup(goarch, dir string) (*Build, error) {
+// set, as nav-collector-linux-<arch> or the same with .gz; else the builds
+// embedded in nav, checked against their manifest; else a verified pack in
+// the cache for version (nav collector import or fetch put it there).
+func Lookup(goarch, dir, version string) (*Build, error) {
 	if dir == "" {
 		dir = os.Getenv("NAV_COLLECTOR_DIR")
 	}
 	if dir != "" {
 		return fromDir(goarch, dir)
 	}
-	m, files, ok := builds.Embedded()
-	if !ok {
-		return nil, fmt.Errorf("%w: this nav was built without collectors (build with make build, or set NAV_COLLECTOR_DIR)", ErrNoBuild)
+	var why []string
+	if m, files, ok := builds.Embedded(); ok {
+		if f, ok := m.Files[goarch]; ok {
+			gz, err := fs.ReadFile(files, f.Name)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkBuild(gz, f); err != nil {
+				return nil, fmt.Errorf("embedded %s does not match its manifest: %w", f.Name, err)
+			}
+			return &Build{GOARCH: goarch, Gzipped: gz, Size: f.Size, SHA256: f.SHA256, Version: m.Version, Source: "embedded"}, nil
+		}
+		why = append(why, "this nav embeds "+strings.Join(archs(m), ", "))
+	} else {
+		why = append(why, "this nav was built without collectors (make build embeds them)")
 	}
-	f, ok := m.Files[goarch]
-	if !ok {
-		return nil, fmt.Errorf("%w for linux/%s in this nav (it has %s)", ErrNoBuild, goarch, strings.Join(archs(m), ", "))
+	if version != "" {
+		if b, err := fromCache(goarch, version); err == nil {
+			return b, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			why = append(why, "cache: "+err.Error())
+		}
 	}
-	gz, err := fs.ReadFile(files, f.Name)
+	why = append(why, "no pack for it in the cache (nav collector fetch or import)")
+	return nil, fmt.Errorf("%w for linux/%s: %s", ErrNoBuild, goarch, strings.Join(why, "; "))
+}
+
+func fromCache(goarch, version string) (*Build, error) {
+	pub, err := PublicKey()
 	if err != nil {
 		return nil, err
 	}
-	raw, err := gunzip(gz)
+	cache, err := CacheDir()
 	if err != nil {
-		return nil, fmt.Errorf("embedded %s: %w", f.Name, err)
+		return nil, err
 	}
-	if sum := sha256hex(raw); sum != f.SHA256 || int64(len(raw)) != f.Size {
-		return nil, fmt.Errorf("embedded %s does not match its manifest (sha256 %s, want %s)", f.Name, sum, f.SHA256)
+	m, files, err := Cached(cache, version, pub)
+	if err != nil {
+		return nil, err
 	}
-	return &Build{GOARCH: goarch, Gzipped: gz, Size: f.Size, SHA256: f.SHA256, Version: m.Version, Source: "embedded"}, nil
+	f, ok := m.Files[goarch]
+	if !ok {
+		return nil, fmt.Errorf("the %s pack has no linux/%s build", version, goarch)
+	}
+	return &Build{GOARCH: goarch, Gzipped: files[f.Name], Size: f.Size, SHA256: f.SHA256, Version: m.Version, Source: "cache"}, nil
 }
 
 func archs(m builds.Manifest) []string {

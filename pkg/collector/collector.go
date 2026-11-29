@@ -89,6 +89,10 @@ type Options struct {
 	NavVersion string
 	// Nice is the scheduling priority (default 19).
 	Nice int
+	// Download fetches this version's pack when no build is at hand
+	// (collector_download); PackURL overrides where from.
+	Download bool
+	PackURL  string
 
 	// Tests replace the platform probe and the build.
 	platform *Platform
@@ -129,11 +133,25 @@ func Run(ctx context.Context, tr transport.Transport, o Options, tasks []protoco
 	b := o.build
 	if b == nil {
 		var err error
-		if b, err = Lookup(plat.GOARCH, o.LocalDir); err != nil {
-			return nil, err
+		if b, err = Lookup(plat.GOARCH, o.LocalDir, o.NavVersion); err != nil {
+			if !errors.Is(err, ErrNoBuild) || !o.Download || o.NavVersion == "" {
+				return nil, err
+			}
+			// collector_download: fetch this version's pack, then look again.
+			pub, kerr := PublicKey()
+			cache, cerr := CacheDir()
+			if kerr != nil || cerr != nil {
+				return nil, errors.Join(err, kerr, cerr)
+			}
+			if _, ferr := Fetch(ctx, o.PackURL, o.NavVersion, cache, pub); ferr != nil {
+				return nil, fmt.Errorf("%w; download: %w", err, ferr)
+			}
+			if b, err = Lookup(plat.GOARCH, o.LocalDir, o.NavVersion); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if b.Source == "embedded" && o.NavVersion != "" && b.Version != o.NavVersion {
+	if (b.Source == "embedded" || b.Source == "cache") && o.NavVersion != "" && b.Version != o.NavVersion {
 		return nil, fmt.Errorf("collector: embedded build is %s but nav is %s", b.Version, o.NavVersion)
 	}
 	timeout := o.Timeout

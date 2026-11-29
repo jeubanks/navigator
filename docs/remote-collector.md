@@ -1,9 +1,9 @@
 # Container analysis and the remote collector
 
-Status: phases C1 (containers without push) and C2 (the collector) are
-built; see [What C1 built](#what-c1-built) and
-[What C2 built](#what-c2-built). Packaging and signed packs (C3) onwards
-are design only.
+Status: phases C1 (containers without push), C2 (the collector) and C3
+(packaging and integrity) are built; see [What C1 built](#what-c1-built),
+[What C2 built](#what-c2-built) and [What C3 built](#what-c3-built). C4
+onwards is design.
 
 Navigator stays agentless. SSH plus the commands a stock Linux host ships
 remains the default way to read a host, and nothing is ever installed on a
@@ -902,6 +902,52 @@ level and records it in facts). `collector.cgroup` (`systemd-run --scope`)
 and a collector session shared by several modules (`Env.Collector`) wait
 until a second module needs the collector.
 
+## What C3 built
+
+- **Every Linux platform.** `pkg/collector/builds/gen.go -all` builds
+  amd64, arm64, arm (GOARM=6), 386 (softfloat), riscv64, ppc64le and
+  s390x, and fails if any build passes the 2.5 MB gzipped budget. Today
+  they are 1.15 to 1.27 MB gzipped each; a pack of all seven is 8.4 MB.
+- **Signed packs.** `gen.go -pack ... -sign-key env:VAR|file:PATH` (or
+  `make pack`) writes `nav-collectors_<version>.tar.gz`: `manifest.json`
+  (version, commit, and per platform the file name, size and SHA-256 of the
+  binary), `manifest.json.sig` (Ed25519, base64) and the gzipped builds.
+  `gen.go -keygen` makes a key pair. nav compiles in the public half
+  (`pkg/collector.PackPublicKey`, set with `-ldflags -X` from
+  `NAV_COLLECTOR_PUBLIC_KEY`); a build without it trusts no pack.
+- **Verification**, offline and on every use: the signature over the
+  manifest bytes exactly as signed, then each build's size and SHA-256
+  after gunzip. A pack with a wrong key, an edited manifest, a swapped
+  build, no signature, an entry with a path, or more than 256 MB is
+  refused. Import keeps the signed manifest and signature next to the
+  builds, so the cache is verified again each time a build is taken from
+  it, and a file changed in the cache afterwards is caught.
+- **Cache and lookup.** Packs live in `<user cache>/navigator/collectors/
+  <version>/` (`NAV_COLLECTOR_CACHE` moves it), which is right on macOS,
+  Linux and Windows. A push now looks for a build in `NAV_COLLECTOR_DIR`,
+  then the embedded builds, then the cache for nav's own version; an
+  embedded or cached build must carry nav's version.
+- **Commands:** `nav collector list` (embedded and cached builds, with
+  their sizes, hashes and whether they verify), `nav collector import
+  <pack>` (the air-gapped path), `nav collector fetch [--version] [--url]`
+  (from the GitHub release by default) and `nav collector verify`.
+- **Downloads during a run** only with `collector_download: true`: when
+  no build is at hand nav fetches its own version's pack
+  (`collector_pack_url` overrides where from), verifies it, caches it and
+  carries on. A project can forbid it with `policy.collector_download:
+  deny` in `project.yaml`, as with `collector_push`.
+- **Release.** `.goreleaser.yaml` builds the embedded collectors and the
+  pack in its `before` hooks, builds nav with `-tags=embedcollector` and
+  the public key, and attaches the pack (with its checksum) to the
+  release. It needs `NAV_COLLECTOR_SIGNING_KEY` and
+  `NAV_COLLECTOR_PUBLIC_KEY` in the environment; there is no release
+  workflow in CI yet, so this runs where the release is cut.
+
+Not done in C3: qemu-user smoke tests of the non-native builds, and
+recording pushes in an audit log (that waits for the plan/apply phase's
+audit trail). The release signing key does not exist yet; see the
+question below.
+
 ## Phased implementation plan
 
 Each phase ends merged to `develop` with tests, docs and the inventory
@@ -911,7 +957,7 @@ examples updated, and is usable on its own.
 |-------|-------|-----------|
 | **C1. Containers without push** (built) | `pkg/container` model; SSH unix-socket forwarding in `transport.SSH`; GET-only Docker and Podman API client; CLI fallbacks (`docker`/`podman inspect`, `crictl -o json`); `modules/container` Collect; checks that need no namespace data: state, restart-loop, health, exposure (with firewall facts), image-age, limits, subnets, disk, logs, and oom from `OOMKilled`; env redaction; `containers:` options in examples and navigator.yaml | `nav collect` and `nav check` show containers on navdev with Podman (rootless and rootful) from a Mac, over socket and over CLI |
 | **C2. Collector and push** (built) | `cmd/nav-collector`, `pkg/collector` protocol and Session, `pkg/collector/agent` tasks (`runtime.inventory`, `netns.scan`, `cgroup.stats`), upload script with directory search, noexec detection, self-delete, sweep, limits, deadline, the root path through `RunPrivileged`; `Env.Collector`; embedded builds through `make build` and the `embedcollector` tag; `collector:` options and the project `policy:`; push logging; container.mtu, container.dns, oom from cgroups | `nav check` on navdev pushes, runs as user and as root, leaves nothing behind (checked by listing the candidate directories), and falls back cleanly with push denied or `/run/user` noexec |
-| **C3. Packaging and integrity** | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
+| **C3. Packaging and integrity** (built) | goreleaser collector builds for all seven platforms, collector pack, Ed25519 signing in CI with the public key compiled in, embedded manifest, `nav collector list`, `import`, `fetch` and `verify`, cache dir, size budget check in CI, qemu-user smoke tests | a release candidate built in CI embeds three builds, its pack verifies offline on Mac and Windows, and a tampered pack is refused |
 | **C4. Network depth and the map** | containers as map devices behind host bridges (veth peers), `topology.container-mtu-mismatch` against the switch port, subnet overlap against the site map, container.forwarding with iptables via sudo | `nav map` on the lab shows navdev's containers and the MTU check carries through to switch1's port (read-only) |
 | **C5. Extensions** | CVE hook (image digests and SBOM export for an external scanner), minimal CRI client in the collector, Landlock and seccomp hardening, Kubernetes node integration once the Kubernetes phase starts | as each lands |
 

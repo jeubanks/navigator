@@ -48,7 +48,7 @@ func TestLookupFromDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "nav-collector-linux-arm64"), []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	b, err := Lookup("arm64", dir)
+	b, err := Lookup("arm64", dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestLookupFromDir(t *testing.T) {
 	if err != nil || string(raw) != "binary" || b.Size != 6 || b.SHA256 != sha256hex([]byte("binary")) {
 		t.Errorf("build = %+v, %q, %v", b, raw, err)
 	}
-	if _, err := Lookup("amd64", dir); !errors.Is(err, ErrNoBuild) {
+	if _, err := Lookup("amd64", dir, ""); !errors.Is(err, ErrNoBuild) {
 		t.Errorf("missing build: %v", err)
 	}
 }

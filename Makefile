@@ -8,7 +8,7 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/version.Commit=$(COMMIT) \
 	-X $(PKG)/internal/version.Date=$(DATE)
 
-.PHONY: all ci build collectors test race cover lint fmt tidy run clean help
+.PHONY: all ci build collectors pack test race cover lint fmt tidy run clean help
 
 all: lint test build ## Lint, test and build
 
@@ -17,6 +17,11 @@ build: collectors ## Build bin/nav with the nav-collector builds embedded
 
 collectors: ## Build nav-collector for linux amd64, arm64 and arm into pkg/collector/builds/files
 	go run ./pkg/collector/builds/gen.go -version $(VERSION) -commit $(COMMIT)
+
+pack: ## Build every Linux nav-collector and a signed pack in dist/ (needs NAV_COLLECTOR_SIGNING_KEY)
+	mkdir -p dist
+	go run ./pkg/collector/builds/gen.go -all -version $(VERSION) -commit $(COMMIT) -out dist/collectors \
+		-pack dist/nav-collectors_$(VERSION).tar.gz -sign-key env:NAV_COLLECTOR_SIGNING_KEY
 
 test: ## Run unit tests
 	go test ./...
