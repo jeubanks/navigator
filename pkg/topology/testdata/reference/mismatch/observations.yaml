@@ -1,0 +1,25 @@
+# A trunk whose ends disagree on every setting the checks compare.
+- source: core
+  device: {name: core, role: switch, chassis_mac: "02:00:00:00:01:00"}
+  interfaces:
+    - {name: sfp1, mac: "02:00:00:00:01:01", mtu: 1500, speed: 10000000000, duplex: full, running: true, bridge: br, pvid: 1, frame_types: all}
+    - {name: ether2, mac: "02:00:00:00:01:02", mtu: 1500, running: true, bridge: br, pvid: 1, frame_types: tagged}
+  vlans:
+    - {id: 10, bridge: br, tagged: [br, sfp1, ether2]}
+    - {id: 20, bridge: br, tagged: [br, sfp1, ether2]}
+  neighbors:
+    - {local_interface: sfp1, identity: leaf, remote_interface: sfp1, methods: [lldp]}
+    - {local_interface: ether2, identity: leaf, remote_interface: ether2, methods: [lldp]}
+- source: leaf
+  device: {name: leaf, role: switch, chassis_mac: "02:00:00:00:02:00"}
+  interfaces:
+    # Tagged-only on both ends of ether2, so its PVIDs carry nothing.
+    - {name: sfp1, mac: "02:00:00:00:02:01", mtu: 9000, speed: 1000000000, duplex: half, running: true, bridge: br, pvid: 99, frame_types: all}
+    - {name: ether2, mac: "02:00:00:00:02:02", mtu: 1500, running: true, bridge: br, pvid: 5, frame_types: tagged}
+  vlans:
+    - {id: 10, bridge: br, tagged: [br, sfp1, ether2]}
+    - {id: 20, bridge: br, tagged: [br, ether2]}
+    - {id: 30, bridge: br, tagged: [br, sfp1, ether2]}
+  neighbors:
+    - {local_interface: sfp1, identity: core, remote_interface: sfp1, methods: [lldp]}
+    - {local_interface: ether2, identity: core, remote_interface: ether2, methods: [lldp]}

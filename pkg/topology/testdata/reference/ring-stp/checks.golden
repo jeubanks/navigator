@@ -1,0 +1,11 @@
+pass topology.loop                   a      redundant links between a, b, c; spanning tree blocks c ether2
+skip topology.native-vlan-mismatch          no link has the native VLAN known on both ends
+skip topology.speed-mismatch                no link has the speed known on both ends
+skip topology.duplex-mismatch               no link has the duplex known on both ends
+skip topology.mtu-mismatch                  no link has the MTU known on both ends
+skip topology.vlan-mismatch                 no link has the tagged VLAN list known on both ends
+pass topology.one-sided-neighbor            both ends see each other on 3 link(s)
+skip topology.lag-incomplete                no LAGs on the map
+skip topology.host-vlan-mismatch            no link has the host VLAN tagging known on both ends
+skip topology.host-mtu-mismatch             no link has the host MTU (on MAC-table links) known on both ends
+pass topology.duplicate-ip                  no address answers from more than one device

@@ -1,0 +1,10 @@
+LinkNTPServers=
+SystemNTPServers=ntp.example.com
+FallbackNTPServers=0.debian.pool.ntp.org 1.debian.pool.ntp.org 2.debian.pool.ntp.org 3.debian.pool.ntp.org
+ServerName=ntp.example.com
+ServerAddress=192.0.2.123
+RootDistanceMaxUSec=5s
+PollIntervalMinUSec=32s
+PollIntervalMaxUSec=34min 8s
+PollIntervalUSec=0
+Frequency=0

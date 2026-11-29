@@ -1,0 +1,1 @@
+{"add-dns-entries":false,"add-dns-entries-suffix":"lan","discover-interface-list":"!dynamic","discover-interval":"00:00:30","dying-gasp":false,"lldp-dcbx":true,"lldp-mac-phy-config":false,"lldp-max-frame-size":false,"lldp-med":true,"lldp-med-net-policy-vlan":"disabled","lldp-poe-power":true,"lldp-vlan-info":false,"mode":"tx-and-rx","protocol":["cdp","lldp","mndp"]}

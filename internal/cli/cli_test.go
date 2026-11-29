@@ -21,6 +21,11 @@ const exampleInventory = "../../examples/inventory.yaml"
 
 func run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	return runStdin(t, "", args...)
+}
+
+func runStdin(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
 	reg := module.NewRegistry()
 	for _, m := range []module.Module{linux.New(), mikrotik.New(), kubernetes.New()} {
 		if err := reg.Register(m); err != nil {
@@ -31,6 +36,7 @@ func run(t *testing.T, args ...string) (string, error) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetIn(strings.NewReader(stdin))
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return out.String(), err
@@ -72,17 +78,17 @@ func TestInventoryListSelectors(t *testing.T) {
 }
 
 func TestCheckStubsSkip(t *testing.T) {
-	out, err := run(t, "check", "-i", exampleInventory, "-t", "sw-core-1", "-t", "k8s-prod")
+	out, err := run(t, "check", "-i", exampleInventory, "-t", "k8s-prod")
 	if err != nil {
 		t.Fatalf("stub checks should not fail the run: %v", err)
 	}
-	if strings.Count(out, "skip") != 2 {
-		t.Errorf("want two skipped checks:\n%s", out)
+	if strings.Count(out, "skip") != 1 {
+		t.Errorf("want one skipped check:\n%s", out)
 	}
 }
 
 func TestCollectStubExitsTwo(t *testing.T) {
-	_, err := run(t, "collect", "-i", exampleInventory, "-t", "sw-core-1", "-o", "json")
+	_, err := run(t, "collect", "-i", exampleInventory, "-t", "k8s-prod", "-o", "json")
 	var exit *ExitError
 	if !errors.As(err, &exit) || exit.Code != 2 {
 		t.Errorf("want exit code 2, got %v", err)
@@ -185,4 +191,17 @@ func TestLocalhostFallbackOnNonLinuxExplains(t *testing.T) {
 	if !strings.Contains(out.String(), "host modules support: linux") {
 		t.Errorf("stdout missing supported platforms:\n%s", out.String())
 	}
+}
+
+// TestMain keeps every test away from the user's saved snapshots: nav map
+// and nav check read the latest one by default.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "nav-state-")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("NAVIGATOR_STATE_DIR", dir)
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
+	"github.com/jeubanks/navigator/pkg/topology"
 	"github.com/jeubanks/navigator/pkg/transport"
 )
 
@@ -26,25 +27,34 @@ type Operation string
 const (
 	OpCollect Operation = "collect"
 	OpCheck   Operation = "check"
+	OpMap     Operation = "map"
 )
 
 // Options configure a run.
 type Options struct {
 	Concurrency int           // max targets in flight; default 8
 	Timeout     time.Duration // per target; default 30s
-	Modules     []string      // restrict to these module names; empty = all
-	Dialer      transport.Dialer
-	Log         *slog.Logger
+	// ForceTimeout makes Timeout win over a target's own timeout (the
+	// --timeout flag).
+	ForceTimeout bool
+	Modules      []string // restrict to these module names; empty = all
+	Dialer       transport.Dialer
+	// Secrets resolves credential references for transports other than
+	// SSH (SNMP). Nil reads the OS keyring and environment, with no prompt.
+	Secrets *transport.Secrets
+	Log     *slog.Logger
 }
 
 // Result is the outcome of one module on one target.
 type Result struct {
-	Target   string               `json:"target" yaml:"target"`
-	Module   string               `json:"module" yaml:"module"`
-	Facts    *module.Facts        `json:"facts,omitempty" yaml:"facts,omitempty"`
-	Checks   []module.CheckResult `json:"checks,omitempty" yaml:"checks,omitempty"`
-	Error    string               `json:"error,omitempty" yaml:"error,omitempty"`
-	Duration time.Duration        `json:"duration" yaml:"duration"`
+	Target string               `json:"target" yaml:"target"`
+	Module string               `json:"module" yaml:"module"`
+	Facts  *module.Facts        `json:"facts,omitempty" yaml:"facts,omitempty"`
+	Checks []module.CheckResult `json:"checks,omitempty" yaml:"checks,omitempty"`
+	// Observations are what a Mapper saw (OpMap).
+	Observations *topology.Observations `json:"observations,omitempty" yaml:"observations,omitempty"`
+	Error        string                 `json:"error,omitempty" yaml:"error,omitempty"`
+	Duration     time.Duration          `json:"duration" yaml:"duration"`
 }
 
 // Engine runs registered modules against targets.
@@ -110,7 +120,11 @@ func (e *Engine) Run(ctx context.Context, op Operation, targets []inventory.Targ
 }
 
 func (e *Engine) runTarget(ctx context.Context, op Operation, t inventory.Target) []Result {
-	ctx, cancel := context.WithTimeout(ctx, e.opts.Timeout)
+	timeout := e.opts.Timeout
+	if t.Timeout > 0 && !e.opts.ForceTimeout {
+		timeout = t.Timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	mods := e.modulesFor(t)
@@ -119,6 +133,7 @@ func (e *Engine) runTarget(ctx context.Context, op Operation, t inventory.Target
 	}
 
 	env := module.NewEnv(t, e.opts.Dialer, e.opts.Log)
+	env.Secrets = e.opts.Secrets
 	defer func() { _ = env.Close() }()
 
 	var out []Result
@@ -171,6 +186,22 @@ func (e *Engine) runModule(ctx context.Context, op Operation, m module.Module, e
 			checks[i].Module, checks[i].Target = r.Module, r.Target
 		}
 		r.Checks = checks
+		return err
+	case OpMap:
+		mp, ok := m.(module.Mapper)
+		if !ok {
+			return errSkip
+		}
+		o, err := mp.Map(ctx, env)
+		if o != nil {
+			if o.Source == "" {
+				o.Source = r.Target
+			}
+			if o.Seen.IsZero() {
+				o.Seen = time.Now().UTC()
+			}
+		}
+		r.Observations = o
 		return err
 	default:
 		return fmt.Errorf("unknown operation %q", op)

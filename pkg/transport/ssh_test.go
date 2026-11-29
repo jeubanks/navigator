@@ -34,10 +34,18 @@ type sshFixture struct {
 
 func newSSHFixture(t *testing.T, h sshtest.Handler) *sshFixture {
 	t.Helper()
+	return newSSHFixtureWith(t, h, sshtest.Options{})
+}
+
+// newSSHFixtureWith is newSSHFixture with server options; the fixture's
+// key is added to o.AuthorizedKeys.
+func newSSHFixtureWith(t *testing.T, h sshtest.Handler, o sshtest.Options) *sshFixture {
+	t.Helper()
 	t.Setenv("SSH_AUTH_SOCK", "")
 	dir := t.TempDir()
 	key := sshtest.NewKey(t)
-	srv := sshtest.NewServer(t, h, key.Signer.PublicKey())
+	o.AuthorizedKeys = append(o.AuthorizedKeys, key.Signer.PublicKey())
+	srv := sshtest.NewServerWithOptions(t, h, o)
 	f := &sshFixture{
 		srv:     srv,
 		key:     key,
@@ -458,5 +466,32 @@ func TestNewDialerUsesPool(t *testing.T) {
 	}
 	if _, err := d(context.Background(), inventory.Target{Name: "l", Transport: "local"}); err != nil {
 		t.Errorf("local through dialer: %v", err)
+	}
+}
+
+// A session that closes without an exit status is run once more; a
+// second such close is reported.
+func TestSSHRunRetriesMissingExitStatus(t *testing.T) {
+	var calls atomic.Int32
+	f := newSSHFixture(t, func(_ context.Context, cmd string, stdout, _ io.Writer) int {
+		n := calls.Add(1)
+		if cmd == "always" || n == 1 {
+			return sshtest.NoExitStatus
+		}
+		_, _ = io.WriteString(stdout, "ok\n")
+		return 0
+	})
+	ctx := context.Background()
+	tr, err := f.pool(t).Dial(ctx, f.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := tr.Run(ctx, "uname -srm")
+	if err != nil || res.Stdout != "ok\n" || calls.Load() != 2 {
+		t.Fatalf("after one missing exit status: %+v, %v, %d calls", res, err, calls.Load())
+	}
+	var missing *ssh.ExitMissingError
+	if _, err := tr.Run(ctx, "always"); !errors.As(err, &missing) {
+		t.Fatalf("always missing: err = %v", err)
 	}
 }

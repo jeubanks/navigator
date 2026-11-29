@@ -1,0 +1,53 @@
+# Linux servers on a switch. db-1 runs lldpd (a reported link), app-1 does
+# not (the switch's MAC table places it, an inferred link).
+#   - db-1 tags VLANs 20 and 30 on bond0; ether2/ether3 tag only 20.
+#   - app-1 tags VLAN 10 on eth0, but 10 is ether5's native VLAN, and its
+#     MTU 9000 is above ether5's MTU 1500.
+#   - 10.0.0.50 is configured on app-1, but the switch's ARP table answers
+#     it from another MAC: a duplicate address.
+#   - Both servers run Docker with 172.17.0.1 on docker0, which is not a
+#     conflict, and the router's VRRP MAC is not either.
+- source: sw1
+  device: {name: sw1, role: switch, chassis_mac: "02:00:00:00:01:00"}
+  interfaces:
+    - {name: ether2, mac: "02:00:00:00:01:02", mtu: 1500, l2mtu: 9216, running: true, bridge: br, pvid: 1}
+    - {name: ether3, mac: "02:00:00:00:01:03", mtu: 1500, l2mtu: 9216, running: true, bridge: br, pvid: 1}
+    - {name: ether5, mac: "02:00:00:00:01:05", mtu: 1500, l2mtu: 1592, running: true, bridge: br, pvid: 10}
+  vlans:
+    - {id: 10, bridge: br, tagged: [br], untagged: [ether5]}
+    - {id: 20, bridge: br, tagged: [br, ether2, ether3]}
+  neighbors:
+    - {local_interface: ether2, identity: db-1, remote_interface: eno1, mac: "02:00:00:00:0d:01", methods: [lldp]}
+  fdb:
+    - {mac: "02:00:00:00:0a:01", interface: ether5, bridge: br, vlan: 10, dynamic: true}
+  arp:
+    - {ip: 10.0.0.50, mac: "02:00:00:00:99:99", interface: br, dynamic: true, complete: true}
+    - {ip: 10.0.0.1, mac: "00:00:5e:00:01:01", interface: br, dynamic: true, complete: true}
+- source: db-1
+  device: {name: db-1, role: host}
+  interfaces:
+    - {name: eno1, type: ethernet, mac: "02:00:00:00:0d:01", mtu: 9000, running: true}
+    - {name: eno2, type: ethernet, mac: "02:00:00:00:0d:01", mtu: 9000, running: true}
+    - {name: bond0, type: bond, mac: "02:00:00:00:0d:01", mtu: 9000, running: true, members: [eno1, eno2]}
+    - {name: bond0.20, type: vlan, mac: "02:00:00:00:0d:01", mtu: 9000, running: true, parent: bond0, vlan_id: 20}
+    - {name: bond0.30, type: vlan, mac: "02:00:00:00:0d:01", mtu: 1500, running: true, parent: bond0, vlan_id: 30}
+    - {name: docker0, type: bridge, mac: "02:42:00:00:00:01", mtu: 1500, running: true}
+  addresses:
+    - {address: 10.0.20.11/24, interface: bond0.20}
+    - {address: 10.0.30.11/24, interface: bond0.30}
+    - {address: 172.17.0.1/16, interface: docker0}
+  neighbors:
+    - {local_interface: eno1, identity: sw1, remote_interface: ether2, mac: "02:00:00:00:01:02", methods: [lldp]}
+- source: app-1
+  device: {name: app-1, role: host}
+  interfaces:
+    - {name: eth0, type: ethernet, mac: "02:00:00:00:0a:01", mtu: 9000, running: true}
+    - {name: eth0.10, type: vlan, mac: "02:00:00:00:0a:01", mtu: 9000, running: true, parent: eth0, vlan_id: 10}
+    - {name: docker0, type: bridge, mac: "02:42:00:00:00:02", mtu: 1500, running: true}
+  addresses:
+    - {address: 10.0.0.50/24, interface: eth0}
+    - {address: 10.0.10.21/24, interface: eth0.10}
+    - {address: 172.17.0.1/16, interface: docker0}
+  arp:
+    - {ip: 10.0.0.1, mac: "00:00:5e:00:01:01", interface: eth0, dynamic: true, complete: true}
+    - {ip: 172.17.0.2, mac: "02:42:ac:11:00:02", interface: docker0, dynamic: true, complete: true}

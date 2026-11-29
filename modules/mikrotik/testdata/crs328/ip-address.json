@@ -1,0 +1,1 @@
+[{".id":"*1","actual-interface":"MGMT_VLAN","address":"10.0.1.2/24","disabled":true,"dynamic":false,"interface":"MGMT_VLAN","invalid":false,"network":"10.0.1.0","slave":false,"vrf":"main"},{".id":"*2","actual-interface":"LAN_VLAN","address":"10.0.10.2/24","disabled":false,"dynamic":false,"interface":"LAN_VLAN","invalid":false,"network":"10.0.10.0","slave":false,"vrf":"main"}]

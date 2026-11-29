@@ -1,0 +1,10 @@
+Interface: 10.0.0.50 --- 0xb
+  Internet Address      Physical Address      Type
+  10.0.0.1              02-00-00-00-00-01     dynamic
+  10.0.0.2              02-00-00-00-00-02     dynamic
+  10.0.0.255            ff-ff-ff-ff-ff-ff     static
+  224.0.0.22            01-00-5e-00-00-16     static
+
+Interface: 192.168.56.1 --- 0x12
+  Internet Address      Physical Address      Type
+  192.168.56.255        ff-ff-ff-ff-ff-ff     static

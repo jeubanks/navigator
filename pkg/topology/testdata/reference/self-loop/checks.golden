@@ -1,0 +1,12 @@
+fail topology.loop                   core   core hears its own discovery frames on ether5 (layer 2 loop)
+fail topology.loop                   core   core learns its own MAC 02:00:00:00:01:00 on ether6 (layer 2 loop)
+skip topology.native-vlan-mismatch          no link has the native VLAN known on both ends
+skip topology.speed-mismatch                no link has the speed known on both ends
+skip topology.duplex-mismatch               no link has the duplex known on both ends
+skip topology.mtu-mismatch                  no link has the MTU known on both ends
+skip topology.vlan-mismatch                 no link has the tagged VLAN list known on both ends
+skip topology.one-sided-neighbor            no discovery link has both ends read
+skip topology.lag-incomplete                no LAGs on the map
+skip topology.host-vlan-mismatch            no link has the host VLAN tagging known on both ends
+skip topology.host-mtu-mismatch             no link has the host MTU (on MAC-table links) known on both ends
+pass topology.duplicate-ip                  no address answers from more than one device

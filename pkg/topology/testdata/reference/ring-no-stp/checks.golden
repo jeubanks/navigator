@@ -1,0 +1,11 @@
+fail topology.loop                   a      links between a, b, c form a loop and no port on it blocks (forwarding or no STP: a ether1, b ether1, a ether2, c ether2, b ether2, c ether1)
+skip topology.native-vlan-mismatch          no link has the native VLAN known on both ends
+skip topology.speed-mismatch                no link has the speed known on both ends
+skip topology.duplex-mismatch               no link has the duplex known on both ends
+skip topology.mtu-mismatch                  no link has the MTU known on both ends
+skip topology.vlan-mismatch                 no link has the tagged VLAN list known on both ends
+pass topology.one-sided-neighbor            both ends see each other on 3 link(s)
+skip topology.lag-incomplete                no LAGs on the map
+skip topology.host-vlan-mismatch            no link has the host VLAN tagging known on both ends
+skip topology.host-mtu-mismatch             no link has the host MTU (on MAC-table links) known on both ends
+pass topology.duplicate-ip                  no address answers from more than one device

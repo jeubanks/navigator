@@ -1,0 +1,57 @@
+# nav init answers: every field, with what it does. nav init --save-answers
+# writes one of these; nav init --answers <file> replays it without asking.
+# With --edit only the fields that are set change the site. Secrets never
+# go here, only references (keyring:<name>, env:<VAR>, password, file:<key>).
+project: acme                      # lowercase letters, digits, - and _
+description: ACME Corp
+# dir: /Volumes/acme/navigator     # keep the project's data outside the state directory
+# shared_keyring: false            # true: keyring:<name> reads the shared "navigator" service
+site: hq
+site_description: Head office
+use: true                          # make acme/hq current (nav project use)
+
+network: default                   # discovery network the ranges belong to
+ranges: [10.0.10.0/24]             # CIDRs, dash ranges (10.0.10.1-50), addresses, auto
+timing: cautious                   # cautious, balanced or aggressive
+sweep: true                        # sweep now (no logins)
+
+# Device types (nav init lists them from the modules), each with its
+# access profile answers, keyed by profile field. profile: names the
+# profile (default: the type).
+devices:
+  linux:
+    user: admin
+    credentials: file:~/.ssh/id_ed25519   # agent, file:<key>, keyring:<name>, password (env:<VAR> is SNMP/API only)
+    become_credentials: password          # empty, password, keyring:<name> or ssh
+    # vars.sudo: "true"                   # only without become_credentials: passwordless sudo -n
+    discover: "false"                     # true: nav discover may log in to new Linux hosts
+  routeros:
+    transport: ssh                        # ssh or api (REST)
+    user: nav-ro
+    credentials: file:~/.ssh/id_ed25519
+    # vars.rest_scheme: https             # api only: https or http
+    # vars.tls_insecure: "false"          # api over https only
+    discover: "false"
+  snmp:
+    # profile: snmp-ro
+    vars.snmp_version: 2c                 # 2c, 3 or 1
+    credentials: keyring:snmp-community   # v1/v2c community, or the v3 auth password
+    # vars.snmp_user: nav-ro              # v3
+    # vars.snmp_security_level: authPriv  # v3: authPriv, authNoPriv, noAuthNoPriv
+    # vars.snmp_auth_protocol: sha        # v3: md5, sha, sha224, sha256, sha384, sha512
+    # vars.snmp_priv_protocol: aes        # v3 authPriv: des, aes, aes192, aes256, aes192c, aes256c
+    # vars.snmp_priv_credentials: keyring:snmp-priv
+    discover: "false"
+
+keep: supported                    # swept devices to add: supported, all, none, or a list
+# keep: [10.0.10.2, navdev]        # by address or name
+targets:                           # added by hand
+  - {name: core-sw, address: 10.0.10.2, type: routeros}
+# - {name: web1, address: web1.acme.lan, type: linux, port: 2222}
+trust_host_keys: false             # true: trust the new targets' SSH host keys without asking
+collect: true                      # first read-only collect and check
+baseline: day0                     # its baseline; "-" saves none
+
+# --edit only:
+# remove_devices: [snmp]           # access profiles (or device types) to delete
+# remove_targets: [old-host]

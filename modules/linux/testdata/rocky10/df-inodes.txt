@@ -1,0 +1,10 @@
+Filesystem             Inodes IUsed    IFree IUse% Mounted on
+/dev/mapper/rlm-root 36700160 74806 36625354    1% /
+devtmpfs               976923   496   976427    1% /dev
+tmpfs                  983092     2   983090    1% /dev/shm
+tmpfs                  819200   749   818451    1% /run
+tmpfs                    1024     2     1022    1% /run/credentials/systemd-journald.service
+/dev/sda2             1048576   371  1048205    1% /boot
+/dev/mapper/rlm-home 92336128  8097 92328031    1% /home
+tmpfs                    1024     2     1022    1% /run/credentials/getty@tty1.service
+tmpfs                  196618    27   196591    1% /run/user/1000

@@ -59,6 +59,20 @@ type SSHOptions struct {
 	// MaxSessions caps concurrent sessions per connection. OpenSSH's
 	// default MaxSessions is 10. Default 8.
 	MaxSessions int
+	// Prompt asks the user for the password of user@addr, for targets whose
+	// credentials are "password". Nil means there is no one to ask, and
+	// those targets fail. The CLI reads the terminal with echo off.
+	Prompt func(user, addr string) (string, error)
+	// SudoPrompt asks for the sudo password of user@addr, for targets whose
+	// become_credentials are "password". Nil means there is no one to ask.
+	SudoPrompt func(user, addr string) (string, error)
+	// AddHostHint, when set, says how to trust an unknown host's key, in
+	// place of the ssh-keyscan line for ~/.ssh/known_hosts.
+	AddHostHint func(host, port string) string
+	// Keyring looks up the password stored under name, for targets whose
+	// credentials are "keyring:<name>". Default: the OS keyring (macOS
+	// Keychain, Secret Service on Linux, Windows Credential Manager).
+	Keyring func(name string) (string, error)
 }
 
 func (o SSHOptions) withDefaults() SSHOptions {
@@ -93,6 +107,9 @@ func (o SSHOptions) withDefaults() SSHOptions {
 	if o.MaxSessions <= 0 {
 		o.MaxSessions = DefaultSSHMaxSessions
 	}
+	if o.Keyring == nil {
+		o.Keyring = KeyringGet
+	}
 	return o
 }
 
@@ -105,11 +122,48 @@ type SSH struct {
 	mu     sync.Mutex
 	conns  map[string]*sshConn
 	closed bool
+
+	// secretMu serialises password prompts and keyring lookups, and guards
+	// secrets: passwords held in memory for this pool's lifetime so that a
+	// redial does not prompt again.
+	secretMu sync.Mutex
+	secrets  map[string]string
 }
 
 // NewSSH returns an SSH connection pool.
 func NewSSH(opts SSHOptions) *SSH {
-	return &SSH{opts: opts.withDefaults(), conns: map[string]*sshConn{}}
+	return &SSH{opts: opts.withDefaults(), conns: map[string]*sshConn{}, secrets: map[string]string{}}
+}
+
+// PreparePasswords resolves the passwords of every SSH target in targets
+// whose credentials are "password" or "keyring:<name>", prompting once per
+// user and address, in order. Call it before a concurrent run so prompts are
+// not interleaved and do not count against connect or run timeouts. Targets
+// it skips are resolved on first dial instead.
+func (s *SSH) PreparePasswords(targets []inventory.Target) error {
+	for _, t := range targets {
+		if t.Transport != "ssh" {
+			continue
+		}
+		spec, err := s.spec(t)
+		if err != nil {
+			return err
+		}
+		if isPasswordRef(t.Credentials) {
+			if _, err := s.secret(spec); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+		}
+		if t.BecomeCredentials != "" {
+			if err := validBecomeRef(t.BecomeCredentials); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+			if _, err := s.sudoSecret(spec, t.BecomeCredentials); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+		}
+	}
+	return nil
 }
 
 // DialSSH opens a standalone SSH transport with default options. Its Close
@@ -145,7 +199,7 @@ func (s *SSH) Dial(ctx context.Context, t inventory.Target) (Transport, error) {
 	}
 	c, ok := s.conns[spec.key()]
 	if !ok {
-		c = &sshConn{pool: s, spec: spec, sem: make(chan struct{}, s.opts.MaxSessions)}
+		c = &sshConn{pool: s, spec: spec, sem: make(chan struct{}, s.opts.MaxSessions), sudo: map[string]*sudoState{}}
 		s.conns[spec.key()] = c
 	}
 	s.mu.Unlock()
@@ -153,7 +207,10 @@ func (s *SSH) Dial(ctx context.Context, t inventory.Target) (Transport, error) {
 	if _, err := c.client(ctx); err != nil {
 		return nil, fmt.Errorf("%s: %w", t.Name, err)
 	}
-	return &sshTransport{conn: c, name: t.Name}, nil
+	if err := validBecomeRef(t.BecomeCredentials); err != nil {
+		return nil, fmt.Errorf("%s: %w", t.Name, err)
+	}
+	return &sshTransport{conn: c, name: t.Name, become: t.BecomeCredentials}, nil
 }
 
 // Close closes every pooled connection. Transports from this pool stop
@@ -203,6 +260,10 @@ type sshConn struct {
 	pool *SSH
 	spec sshSpec
 	sem  chan struct{}
+
+	// sudo tracks sudo password validation per become reference.
+	sudoMu sync.Mutex
+	sudo   map[string]*sudoState
 
 	mu sync.Mutex
 	c  *ssh.Client
@@ -276,7 +337,7 @@ func (s *SSH) connect(ctx context.Context, p sshSpec) (*ssh.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	auth, cleanup, err := s.auth(p.creds)
+	auth, cleanup, err := s.auth(p)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +370,16 @@ func (s *SSH) connect(ctx context.Context, p sshSpec) (*ssh.Client, error) {
 		if !stopped && ctx.Err() != nil {
 			return nil, fmt.Errorf("ssh: handshake with %s: %w", p.addr, ctx.Err())
 		}
+		if isPasswordRef(p.creds) && strings.Contains(err.Error(), "unable to authenticate") {
+			// Forget a rejected password so a later dial asks again.
+			s.forgetSecret(p)
+			if strings.Contains(err.Error(), "attempted methods [none]") {
+				// The password was never sent: the server listed neither
+				// password nor keyboard-interactive for this user.
+				return nil, fmt.Errorf("ssh: %s@%s: %w: the server offers no password login for this user (RouterOS turns it off once the user has an SSH key; use the key instead) (%w)", p.user, p.addr, ErrAuth, err)
+			}
+			return nil, fmt.Errorf("ssh: %s@%s: %w: password rejected, or the server does not allow password or keyboard-interactive auth (%w)", p.user, p.addr, ErrAuth, err)
+		}
 		return nil, fmt.Errorf("ssh: handshake with %s: %w", p.addr, err)
 	}
 	if !stopped {
@@ -319,10 +390,12 @@ func (s *SSH) connect(ctx context.Context, p sshSpec) (*ssh.Client, error) {
 	return ssh.NewClient(cc, chans, reqs), nil
 }
 
-// auth resolves a credentials reference into auth methods. Only the SSH
-// agent and key files are supported; secrets never come from inventory.
-func (s *SSH) auth(ref string) ([]ssh.AuthMethod, func(), error) {
+// auth resolves a credentials reference into auth methods. Keys come from
+// the SSH agent or key files; passwords come from a prompt or the OS
+// keyring. Secrets never come from inventory.
+func (s *SSH) auth(p sshSpec) ([]ssh.AuthMethod, func(), error) {
 	noop := func() {}
+	ref := p.creds
 	scheme, arg, _ := strings.Cut(ref, ":")
 	switch {
 	case ref == "":
@@ -357,9 +430,98 @@ func (s *SSH) auth(ref string) ([]ssh.AuthMethod, func(), error) {
 			return nil, noop, fmt.Errorf("ssh: credentials %q: %w", ref, err)
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(sg)}, noop, nil
+	case isPasswordRef(ref):
+		pw, err := s.secret(p)
+		if err != nil {
+			return nil, noop, err
+		}
+		return passwordMethods(pw), noop, nil
 	default:
-		return nil, noop, fmt.Errorf("ssh: credentials %q: %w (use the agent or file:<key path>)", ref, ErrUnsupported)
+		return nil, noop, fmt.Errorf("ssh: credentials %q: %w (use the agent, file:<key path>, password or keyring:<name>)", ref, ErrUnsupported)
 	}
+}
+
+// ErrAuth is wrapped when a server rejects a password, or a password cannot
+// be obtained.
+var ErrAuth = errors.New("ssh authentication failed")
+
+// isPasswordRef reports whether ref names password credentials.
+func isPasswordRef(ref string) bool {
+	scheme, arg, _ := strings.Cut(ref, ":")
+	return ref == "password" || (scheme == "keyring" && arg != "")
+}
+
+// secret returns the login password for p, prompting or reading the
+// keyring on first use and caching it in memory for the pool's lifetime.
+func (s *SSH) secret(p sshSpec) (string, error) {
+	return s.secretWith(p, func() (string, error) {
+		if name, ok := strings.CutPrefix(p.creds, "keyring:"); ok {
+			v, err := s.opts.Keyring(name)
+			if err != nil {
+				return "", fmt.Errorf("ssh: credentials %q: %w", p.creds, err)
+			}
+			return v, nil
+		}
+		if s.opts.Prompt == nil {
+			return "", fmt.Errorf("ssh: credentials \"password\" for %s@%s: %w: no terminal to prompt on; store it with nav keyring set <name> and use keyring:<name>", p.user, p.addr, ErrAuth)
+		}
+		v, err := s.opts.Prompt(p.user, p.addr)
+		if err != nil {
+			return "", fmt.Errorf("ssh: password for %s@%s: %w", p.user, p.addr, err)
+		}
+		return v, nil
+	})
+}
+
+// secretWith returns the secret cached under p's key, or fetches and
+// caches it. Fetches are serialised so prompts never interleave.
+func (s *SSH) secretWith(p sshSpec, fetch func() (string, error)) (string, error) {
+	s.secretMu.Lock()
+	defer s.secretMu.Unlock()
+	if pw, ok := s.secrets[p.key()]; ok {
+		return pw, nil
+	}
+	pw, err := fetch()
+	if err != nil {
+		return "", err
+	}
+	if pw == "" {
+		return "", fmt.Errorf("ssh: %s for %s@%s: %w: empty password", p.creds, p.user, p.addr, ErrAuth)
+	}
+	s.secrets[p.key()] = pw
+	return pw, nil
+}
+
+func (s *SSH) forgetSecret(p sshSpec) {
+	s.secretMu.Lock()
+	delete(s.secrets, p.key())
+	s.secretMu.Unlock()
+}
+
+// passwordMethods offers pw through the password method and through
+// keyboard-interactive, which PAM-backed servers often use instead. Only
+// echo-off questions are answered, so the password is never sent in reply
+// to a visible prompt such as a username or a one-time code request.
+func passwordMethods(pw string) []ssh.AuthMethod {
+	answered := false
+	ki := func(_, _ string, questions []string, echos []bool) ([]string, error) {
+		answers := make([]string, len(questions))
+		for i := range questions {
+			if echos[i] {
+				return nil, fmt.Errorf("server asked %q, which nav cannot answer", questions[i])
+			}
+			if answered {
+				// A second password round means the first was wrong.
+				return nil, errors.New("password rejected")
+			}
+			answers[i] = pw
+		}
+		if len(questions) > 0 {
+			answered = true
+		}
+		return answers, nil
+	}
+	return []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(ki)}
 }
 
 func (s *SSH) agent() (agent.ExtendedAgent, func()) {
@@ -427,8 +589,12 @@ func (s *SSH) hostKeyCallback(addr string) (ssh.HostKeyCallback, []string, error
 			return fmt.Errorf("%w: host key for %s is revoked", ErrHostKey, hostname)
 		case errors.As(err, &ke) && len(ke.Want) == 0:
 			host, port, _ := net.SplitHostPort(hostname)
-			return fmt.Errorf("%w: %s is not in known_hosts (%s key %s); verify it, then add it with: ssh-keyscan -p %s %s >> ~/.ssh/known_hosts",
-				ErrHostKey, hostname, key.Type(), ssh.FingerprintSHA256(key), port, host)
+			hint := fmt.Sprintf("add it with: ssh-keyscan -p %s %s >> ~/.ssh/known_hosts", port, host)
+			if s.opts.AddHostHint != nil {
+				hint = s.opts.AddHostHint(host, port)
+			}
+			return fmt.Errorf("%w: %s is not in known_hosts (%s key %s); verify it, then %s",
+				ErrHostKey, hostname, key.Type(), ssh.FingerprintSHA256(key), hint)
 		case errors.As(err, &ke):
 			return fmt.Errorf("%w: HOST KEY MISMATCH for %s: got %s key %s, known_hosts has %s:%d; the host was reinstalled or someone is intercepting the connection",
 				ErrHostKey, hostname, key.Type(), ssh.FingerprintSHA256(key), ke.Want[0].Filename, ke.Want[0].Line)
@@ -480,13 +646,33 @@ func (probeKey) Verify([]byte, *ssh.Signature) error { return errors.New("probe 
 
 // sshTransport runs commands as separate sessions on a pooled connection.
 type sshTransport struct {
-	conn *sshConn
-	name string
+	conn   *sshConn
+	name   string
+	become string
 }
 
 // Run implements Transport. Commands run through the remote user's shell.
 // If ctx ends first the remote command is signalled and ctx.Err returned.
 func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
+	return t.run(ctx, cmd, "")
+}
+
+// run executes cmd with stdin as its standard input (closed when empty).
+func (t *sshTransport) run(ctx context.Context, cmd, stdin string) (Result, error) {
+	res, err := t.runOnce(ctx, cmd, stdin)
+	var missing *ssh.ExitMissingError
+	if stdin == "" && errors.As(err, &missing) && ctx.Err() == nil {
+		// The session closed without an exit status: sshd tore it down
+		// (seen once on a Rocky host with three modules reading at
+		// once), so the command's output cannot be trusted. Commands
+		// without stdin are read-only, so run it again once. Commands
+		// with stdin (sudo passwords, the collector) are not repeated.
+		res, err = t.runOnce(ctx, cmd, stdin)
+	}
+	return res, err
+}
+
+func (t *sshTransport) runOnce(ctx context.Context, cmd, stdin string) (Result, error) {
 	select {
 	case t.conn.sem <- struct{}{}:
 	case <-ctx.Done():
@@ -502,6 +688,9 @@ func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
 
 	var out, errb bytes.Buffer
 	sess.Stdout, sess.Stderr = &out, &errb
+	if stdin != "" {
+		sess.Stdin = strings.NewReader(stdin)
+	}
 	done := make(chan error, 1)
 	go func() { done <- sess.Run(cmd) }()
 
@@ -510,7 +699,7 @@ func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
 	case <-ctx.Done():
 		_ = sess.Signal(ssh.SIGKILL)
 		_ = sess.Close()
-		<-done
+		<-done //nolint:errcheck // wait for Run to return; its error is the kill's
 		return Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: -1}, ctx.Err()
 	}
 

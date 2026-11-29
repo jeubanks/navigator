@@ -1,0 +1,13 @@
+pass topology.loop                          no device hears itself and the links form no loop
+skip topology.native-vlan-mismatch          no link has the native VLAN known on both ends
+pass topology.speed-mismatch                speed agrees on 2 link(s)
+pass topology.duplex-mismatch               duplex agrees on 2 link(s)
+pass topology.mtu-mismatch                  MTU agrees on 1 link(s)
+skip topology.vlan-mismatch                 no link has the tagged VLAN list known on both ends
+pass topology.one-sided-neighbor            both ends see each other on 1 link(s)
+warn topology.lag-incomplete         leaf   leaf bond1: down: ether2
+warn topology.lag-incomplete         leaf   leaf bond2: members see 2 different LACP partners
+warn topology.lag-incomplete         leaf   leaf bond2: members land on different devices (rack3, rack4)
+skip topology.host-vlan-mismatch            no link has the host VLAN tagging known on both ends
+skip topology.host-mtu-mismatch             no link has the host MTU (on MAC-table links) known on both ends
+pass topology.duplicate-ip                  no address answers from more than one device

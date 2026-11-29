@@ -1,12 +1,18 @@
 version: 2
 
+# nav-collector (docs/remote-collector.md): the linux amd64 and arm64
+# builds are embedded in nav.
+before:
+  hooks:
+    - go run ./pkg/collector/builds/gen.go -version {{.Version}} -commit {{.ShortCommit}}
+
 builds:
   - main: ./cmd/nav
     binary: nav
     env: [CGO_ENABLED=0]
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
-    flags: [-trimpath]
+    flags: [-trimpath, -tags=embedcollector]
     ldflags:
       - -s -w
       - -X github.com/jeubanks/navigator/internal/version.Version={{.Version}}

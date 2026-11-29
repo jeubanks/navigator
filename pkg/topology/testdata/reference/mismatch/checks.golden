@@ -1,0 +1,12 @@
+warn topology.loop                   core   links between core, leaf form a loop; no port is known to block it (STP state unknown on core ether2, leaf ether2, core sfp1, leaf sfp1)
+fail topology.native-vlan-mismatch   core   native VLAN mismatch: core sfp1 has PVID 1, leaf sfp1 has PVID 99
+fail topology.speed-mismatch         core   speed mismatch: core sfp1 has 10G, leaf sfp1 has 1G
+fail topology.duplex-mismatch        core   duplex mismatch: core sfp1 has full duplex, leaf sfp1 has half duplex
+fail topology.mtu-mismatch           core   MTU mismatch: core sfp1 has MTU 1500, leaf sfp1 has MTU 9000
+fail topology.vlan-mismatch          core   core ether2 ↔ leaf ether2: VLAN 30 tagged on leaf ether2 only
+fail topology.vlan-mismatch          core   core sfp1 ↔ leaf sfp1: VLAN 20 tagged on core sfp1 only; VLAN 30 tagged on leaf sfp1 only
+pass topology.one-sided-neighbor            both ends see each other on 2 link(s)
+skip topology.lag-incomplete                no LAGs on the map
+skip topology.host-vlan-mismatch            no link has the host VLAN tagging known on both ends
+skip topology.host-mtu-mismatch             no link has the host MTU (on MAC-table links) known on both ends
+pass topology.duplicate-ip                  no address answers from more than one device

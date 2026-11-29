@@ -1,0 +1,11 @@
+device,port,peer,peer_port,peer_role,peer_mac,peer_address,kind,confidence,vlans,evidence,segment
+ap-lobby,,02:00:00:00:07:01,,unknown,02:00:00:00:07:01,,physical,inferred,10,fdb,
+core,ether1,gw,ether2,router,02:00:00:00:00:01,10.0.10.1,physical,reported,,"lldp,mndp",
+core,ether2,10.0.10.60,,unknown,02:00:00:00:06:01,10.0.10.60,segment,inferred,"10,20",fdb,segment-core-ether2
+core,ether2,02:00:00:00:06:02,,unknown,02:00:00:00:06:02,,segment,inferred,"10,20",fdb,segment-core-ether2
+core,ether2,02:00:00:00:06:03,,unknown,02:00:00:00:06:03,,segment,inferred,"10,20",fdb,segment-core-ether2
+core,ether3,ap-lobby,eth0,ap,02:00:00:00:09:01,10.0.10.41,physical,reported,,lldp,
+core,sfp1,leaf,sfp1,switch,02:00:00:00:02:04,,physical,confirmed,,lldp,
+core,vlan10,10.0.10.77,,unknown,02:00:00:00:08:01,10.0.10.77,logical,assumed,,arp,
+leaf,bond-srv1,srv1,bond0,host,02:00:00:00:04:01,10.0.10.20,lag,confirmed,,lldp,
+leaf,sfp4,linux-test,,host,02:00:00:00:03:01,10.0.10.87,physical,inferred,10,fdb,

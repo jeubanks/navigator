@@ -1,0 +1,28 @@
+graph "site-a" {
+  graph [rankdir=LR, overlap=false, splines=true];
+  node  [shape=box, style=rounded, fontname="Helvetica", fontsize=10];
+  edge  [fontname="Helvetica", fontsize=8];
+  "ap-lobby" [label="ap-lobby\nRuckus · 10.0.10.41", shape=house, style="rounded"];
+  "core" [label="core\nCRS326-24G-2S+ · 10.0.10.2", shape=box, style="rounded,bold"];
+  "gw" [label="gw\nRB5009UG+S+ · 10.0.10.1", shape=box3d, style="rounded", peripheries=2];
+  "leaf" [label="leaf\nCRS309-1G-8S+", shape=box, style="rounded,bold"];
+  "linux-test" [label="linux-test\n10.0.10.87", shape=ellipse, style="bold"];
+  "mac-020000000601" [label="10.0.10.60", shape=ellipse];
+  "mac-020000000602" [label="02:00:00:00:06:02", shape=ellipse];
+  "mac-020000000603" [label="02:00:00:00:06:03", shape=ellipse];
+  "mac-020000000701" [label="02:00:00:00:07:01", shape=ellipse];
+  "mac-020000000801" [label="10.0.10.77", shape=ellipse];
+  "segment-core-ether2" [label="unmanaged segment\n3 hosts", shape=folder, style="dashed"];
+  "srv1" [label="srv1\n10.0.10.20", shape=ellipse, style="bold"];
+  "ap-lobby" -- "mac-020000000701" [style=dotted, label="vlan 10"];
+  "core" -- "gw" [taillabel="ether1", headlabel="ether2", color=gray40];
+  "core" -- "segment-core-ether2" [taillabel="ether2", style=dotted, label="vlan 10,20"];
+  "segment-core-ether2" -- "mac-020000000601" [style=dotted];
+  "segment-core-ether2" -- "mac-020000000602" [style=dotted];
+  "segment-core-ether2" -- "mac-020000000603" [style=dotted];
+  "core" -- "ap-lobby" [taillabel="ether3", headlabel="eth0", color=gray40];
+  "core" -- "leaf" [taillabel="sfp1", headlabel="sfp1"];
+  "core" -- "mac-020000000801" [taillabel="vlan10", style=dashed, label="?"];
+  "leaf" -- "srv1" [taillabel="bond-srv1", headlabel="bond0", penwidth=3];
+  "leaf" -- "linux-test" [taillabel="sfp4", style=dotted, label="vlan 10"];
+}

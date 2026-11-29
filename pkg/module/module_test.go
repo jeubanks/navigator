@@ -45,6 +45,34 @@ func TestRegistry(t *testing.T) {
 	if got := r.For(sw); len(got) != 0 {
 		t.Errorf("For(ios switch) = %v", got)
 	}
+	snmp := fake{Info{Name: "snmp", Kinds: []inventory.Kind{inventory.KindSwitch}, Platforms: []string{"snmp"}, Transports: []string{"snmp"}, AnyPlatform: true}}
+	ros = fake{Info{Name: "mikrotik", Kinds: []inventory.Kind{inventory.KindSwitch}, Platforms: []string{"routeros"}, Transports: []string{"api", "ssh"}}}
+	r2 := NewRegistry()
+	for _, m := range []Module{snmp, ros} {
+		if err := r2.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		platform, transport, want string
+	}{
+		{"routeros", "ssh", "mikrotik"},
+		{"routeros", "snmp", "snmp"},
+		{"ios", "snmp", "snmp"},
+		{"snmp", "snmp", "snmp"},
+		{"ios", "ssh", ""},
+		{"routeros", "", "mikrotik"},
+		{"ios", "", ""},
+	} {
+		got := r2.For(inventory.Target{Name: "s", Kind: inventory.KindSwitch, Platform: c.platform, Transport: c.transport})
+		names := ""
+		for _, m := range got {
+			names += m.Info().Name
+		}
+		if names != c.want {
+			t.Errorf("For(%s over %s) = %q, want %q", c.platform, c.transport, names, c.want)
+		}
+	}
 	if caps := Capabilities(linux); len(caps) != 1 || caps[0] != "collect" {
 		t.Errorf("caps = %v", caps)
 	}

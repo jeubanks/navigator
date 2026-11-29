@@ -148,3 +148,37 @@ func TestParseLabels(t *testing.T) {
 		t.Errorf("empty selector gave %v", got)
 	}
 }
+
+func TestParseSNMPTargets(t *testing.T) {
+	inv, err := Parse([]byte(`
+defaults:
+  transport: ssh
+  user: admin
+  credentials: keyring:ssh-admin
+targets:
+  - name: sw-a
+    kind: switch
+    platform: snmp
+    address: 10.0.2.1
+    credentials: keyring:snmp-ro
+  - name: sw-b
+    kind: switch
+    platform: ios
+    transport: snmp
+    address: 10.0.2.2
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := inv.Find("sw-a"), inv.Find("sw-b")
+	if a.Transport != "snmp" || a.Credentials != "keyring:snmp-ro" || a.User != "" {
+		t.Errorf("sw-a = %+v", a)
+	}
+	// SSH defaults must never become an SNMP community.
+	if b.Transport != "snmp" || b.Credentials != "" || b.User != "" {
+		t.Errorf("sw-b = %+v", b)
+	}
+	if _, err := Parse([]byte("targets: [{name: x, kind: switch, platform: snmp}]")); err == nil {
+		t.Error("snmp target without address should fail")
+	}
+}

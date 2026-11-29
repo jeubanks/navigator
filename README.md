@@ -1,56 +1,106 @@
 # Navigator
 
-Navigator (`nav`) is a single Go binary for diagnosing and configuring Linux hosts,
-network switches and clusters, with a full CLI and (soon) a TUI over the same
-core library.
+Navigator (`nav`) is a command-line tool for engineers who walk into a
+network and need to know what is wrong with it. Point it at Linux servers
+and switches, and it logs in, reads them, and tells you what is broken,
+what is about to break, and how it all connects.
 
-First targets: **Linux**, **MikroTik RouterOS** switches and **Kubernetes**
-clusters. See [docs/design.md](docs/design.md) for the architecture and
-roadmap.
+It only reads. Nothing nav does changes a device.
 
-## Status
+```
+$ nav check
+TARGET   MODULE     CHECK                   STATUS  MESSAGE
+navdev   linux      linux.memory            pass    89.6% memory available
+navdev   linux      linux.dns               warn    search domain "local" is under .local, which is reserved for mDNS ...
+navdev   container  container.restart-loop  fail    docker/flappy is in a restart loop (189 restarts, last exit 1)
+navdev   netfs      nfs.fstab               warn    /mnt/nfs-navtest is mounted but not in /etc/fstab, so it is gone after a reboot ...
+switch1  mikrotik   mikrotik.storage        warn    7.2% storage free (1.1MiB of 16.0MiB)
+switch1  mikrotik   mikrotik.ntp            fail    NTP client is turned off (/system ntp client set enabled=yes servers=...)
+```
 
-Early scaffold. Working today: inventory with groups, labels and selectors;
-the module registry and engine; local exec; SSH with agent or key file auth,
-known_hosts verification and connection reuse; the Linux module (facts plus
-load and memory checks) over local or SSH; table, JSON and YAML output.
-MikroTik and Kubernetes are registered stubs. The TUI, apply, drift and
-reports come later.
+It runs on macOS, Windows and Linux laptops, and talks to:
+
+- **Linux hosts** over SSH: system health, storage, services, the network
+  config (routes, DNS, bonds, VLANs, MTU, firewalls), time sync.
+- **Containers** on those hosts: Docker, Podman, containerd and CRI-O.
+- **NFS and SMB**, from the client and the server side.
+- **MikroTik RouterOS** switches and routers, over SSH or the REST API.
+- **Any vendor's switch or router** over SNMP v1, v2c or v3.
+
+## What you can do with it
+
+- **Health-check a site** in one command, with a plain-language finding
+  for every problem. [Running checks](docs/guides/checks.md)
+- **Find what is on a network** without logging in to anything, then map
+  how the switches connect and where each host plugs in.
+  [Discovery and maps](docs/guides/discovery-and-maps.md)
+- **Catch problems that span devices**: VLANs or MTU that differ on two
+  ends of a link, loops, clocks that disagree, an NFS client its server no
+  longer allows. [Check reference](docs/reference/checks.md)
+- **Record a baseline** before a change and see exactly what moved after
+  it. [Baselines and drift](docs/guides/baselines-and-drift.md)
+- **Keep customers apart**, each with its own inventory, saved data, SSH
+  host keys and stored passwords.
+  [Projects and sites](docs/guides/projects-and-sites.md)
+- Do it all from a **terminal UI** if you prefer. [The TUI](docs/guides/tui.md)
 
 ## Quick start
 
-```sh
-make build
-./bin/nav modules list
-./bin/nav check                       # no inventory: checks localhost
-./bin/nav collect -o json
-./bin/nav inventory list -i examples/inventory.yaml -l site=dc1 --kind switch
-```
-
-Global flags: `-i/--inventory` (or `NAVIGATOR_INVENTORY`, default
-`./navigator.yaml`), `-o/--output table|json|yaml`, `--concurrency`,
-`--timeout`, `-v`.
-
-Targeting: `-t/--target`, `-g/--group`, `-l/--selector key=value,...`,
-`--kind`, and `-m/--module` for `collect` and `check`.
-
-Exit codes: `0` ok, `1` error, `2` a check failed or a target errored.
-
-## Development
+You need [Go 1.24+](https://go.dev/dl/) to build it (there are no release
+downloads yet).
 
 ```sh
-make test     # unit tests
-make race     # with the race detector
-make lint     # golangci-lint v2
-make help     # all targets
+git clone https://github.com/jeubanks/navigator.git
+cd navigator
+make build                 # Windows: see docs/getting-started.md
+./bin/nav init             # guided setup: networks, logins, a first sweep and check
+./bin/nav check            # health-check everything
+./bin/nav map              # how it connects
+./bin/nav tui              # or browse it all in the terminal UI
 ```
 
-Work happens on `develop`; pull requests target `develop`.
+[Getting started](docs/getting-started.md) walks through it properly.
 
-### Adding a module
+## Documentation
 
-1. Create `modules/<name>/` with a type implementing `module.Module` plus any
-   of `Collector`, `Checker`, `Discoverer`, `Applier`.
-2. Call `module.Register(New())` in `init()`.
-3. Blank-import it in `modules/all/all.go`.
-4. Test it with `pkg/transport/fixture` and recorded output in `testdata/`.
+**Start here**
+
+- [Getting started](docs/getting-started.md): install, set up a site, first checks.
+- [Troubleshooting](docs/guides/troubleshooting.md): the errors people hit first.
+
+**How to**
+
+- [Running checks and collecting facts](docs/guides/checks.md)
+- [Access profiles and credentials](docs/guides/access-and-credentials.md): logins, sudo, SNMP, the keyring, host keys
+- [Projects and sites](docs/guides/projects-and-sites.md)
+- [Discovery and maps](docs/guides/discovery-and-maps.md)
+- [Baselines and drift](docs/guides/baselines-and-drift.md)
+- [Containers](docs/guides/containers.md)
+- [NFS and SMB file shares](docs/guides/file-shares.md)
+- [Time sync](docs/guides/time-sync.md)
+- [The terminal UI](docs/guides/tui.md)
+
+**Reference**
+
+- [Commands](docs/reference/commands.md)
+- [Inventory file](docs/reference/inventory.md)
+- [Every check, and how to fix it](docs/reference/checks.md)
+
+**For developers**
+
+- [Building, testing and adding a module](docs/development.md)
+- Design notes: [architecture](docs/design.md),
+  [network discovery](docs/network-discovery.md),
+  [containers and the collector](docs/remote-collector.md),
+  [network storage](docs/network-storage.md),
+  [time sync](docs/time-sync.md)
+
+## Status
+
+Everything above works today. Kubernetes support is planned; its module
+is a stub for now. nav does not change devices yet; a plan and apply
+workflow comes later.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

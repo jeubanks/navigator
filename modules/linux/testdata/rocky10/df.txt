@@ -1,0 +1,10 @@
+Filesystem           Type         1-blocks       Used    Available Capacity Mounted on
+/dev/mapper/rlm-root xfs       75094818816 3450769408  71644049408       5% /
+devtmpfs             devtmpfs   4001476608          0   4001476608       0% /dev
+tmpfs                tmpfs      4026744832          0   4026744832       0% /dev/shm
+tmpfs                tmpfs      1610698752    8994816   1601703936       1% /run
+tmpfs                tmpfs         1048576          0      1048576       0% /run/credentials/systemd-journald.service
+/dev/sda2            xfs        2080374784  284655616   1795719168      14% /boot
+/dev/mapper/rlm-home xfs      189012054016 4363112448 184648941568       3% /home
+tmpfs                tmpfs         1048576          0      1048576       0% /run/credentials/getty@tty1.service
+tmpfs                tmpfs       805347328       8192    805339136       1% /run/user/1000

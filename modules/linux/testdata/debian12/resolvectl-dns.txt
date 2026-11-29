@@ -1,0 +1,7 @@
+Global:
+Link 2 (eno1):
+Link 3 (eno2):
+Link 4 (bond0):
+Link 5 (bond0.100):
+Link 6 (bond0.200): 172.16.200.1
+Link 7 (br0): 192.0.2.1 2001:db8:100::53

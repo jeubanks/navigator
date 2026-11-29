@@ -1,0 +1,7 @@
+Timezone=Etc/UTC
+LocalRTC=no
+CanNTP=yes
+NTP=yes
+NTPSynchronized=no
+TimeUSec=Sat 2026-11-28 02:50:11 UTC
+RTCTimeUSec=Sat 2026-11-28 02:50:11 UTC

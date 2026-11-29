@@ -1,0 +1,22 @@
+{
+"default":{
+  "ipv4Unicast":{
+    "routerId":"192.0.2.10",
+    "as":65010,
+    "vrfId":0,
+    "vrfName":"default",
+    "tableVersion":12,
+    "peerCount":2,
+    "peers":{
+      "192.0.2.1":{"hostname":"edge-1","remoteAs":65000,"localAs":65010,"version":4,"msgRcvd":5021,"msgSent":4980,"tableVersion":0,"outq":0,"inq":0,"peerUptime":"3d01h12m","peerUptimeMsec":263520000,"peerUptimeEstablishedEpoch":1764000000,"pfxRcd":42,"pfxSnt":3,"state":"Established","peerState":"OK","connectionsEstablished":1,"connectionsDropped":0,"desc":"uplink","idType":"ipv4"},
+      "192.0.2.2":{"hostname":"edge-2","remoteAs":65000,"localAs":65010,"version":4,"msgRcvd":0,"msgSent":0,"tableVersion":0,"outq":0,"inq":0,"peerUptime":"never","peerUptimeMsec":0,"state":"Active","peerState":"OK","connectionsEstablished":0,"connectionsDropped":0,"idType":"ipv4"}
+    },
+    "failedPeers":1,
+    "displayedPeers":2,
+    "totalPeers":2,
+    "dynamicPeers":0,
+    "bestPath":{"multiPathRelax":"false"}
+  },
+  "ipv6Unicast":{}
+}
+}
