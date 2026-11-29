@@ -661,12 +661,13 @@ func (t *sshTransport) Run(ctx context.Context, cmd string) (Result, error) {
 func (t *sshTransport) run(ctx context.Context, cmd, stdin string) (Result, error) {
 	res, err := t.runOnce(ctx, cmd, stdin)
 	var missing *ssh.ExitMissingError
-	if stdin == "" && errors.As(err, &missing) && ctx.Err() == nil {
+	if stdin == "" && Retryable(ctx) && errors.As(err, &missing) && ctx.Err() == nil {
 		// The session closed without an exit status: sshd tore it down
 		// (seen once on a Rocky host with three modules reading at
-		// once), so the command's output cannot be trusted. Commands
-		// without stdin are read-only, so run it again once. Commands
-		// with stdin (sudo passwords, the collector) are not repeated.
+		// once), so the command's output cannot be trusted. Run it again
+		// once. Commands with stdin (sudo passwords, uploads) and
+		// commands marked WithoutRetry (the root collector script, which
+		// "sudo -n" runs without stdin) are not repeated.
 		res, err = t.runOnce(ctx, cmd, stdin)
 	}
 	return res, err

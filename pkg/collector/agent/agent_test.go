@@ -52,11 +52,11 @@ func TestCgroups(t *testing.T) {
 func TestResolv(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "/etc/resolv.conf", "# generated\nnameserver 127.0.0.11\nsearch corp.example lab\noptions ndots:0\n;nameserver 1.1.1.1\nnameserver 10.0.10.1\n")
-	d := readResolv(filepath.Join(root, "etc/resolv.conf"))
+	d := readResolv(root, "etc/resolv.conf")
 	if d == nil || len(d.Nameservers) != 2 || d.Nameservers[0] != "127.0.0.11" || len(d.Search) != 2 {
 		t.Errorf("dns = %+v", d)
 	}
-	if readResolv(filepath.Join(root, "missing")) != nil {
+	if readResolv(root, "missing") != nil {
 		t.Error("missing resolv.conf should be nil")
 	}
 }

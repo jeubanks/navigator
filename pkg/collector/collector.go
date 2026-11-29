@@ -86,6 +86,9 @@ type Options struct {
 	NavVersion string
 	// Nice is the scheduling priority (default 19).
 	Nice int
+	// Sandbox is the policy the collector enforces before it does any
+	// work: protocol.SandboxWarn (default), SandboxFiles or SandboxFull.
+	Sandbox string
 
 	// Tests replace the platform probe and the build.
 	platform *Platform
@@ -137,6 +140,7 @@ func Run(ctx context.Context, tr transport.Transport, o Options, tasks []protoco
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
+	timeout = min(timeout, protocol.MaxTimeout)
 	if dl, ok := ctx.Deadline(); ok {
 		// Leave time to upload before and read the answer after.
 		if left := time.Until(dl) - 3*time.Second; left < timeout {
@@ -148,7 +152,7 @@ func Run(ctx context.Context, tr transport.Transport, o Options, tasks []protoco
 	}
 	req := protocol.Request{
 		Proto: protocol.Version, NavVersion: o.NavVersion, Deadline: time.Now().Add(timeout).UTC(),
-		Limits: o.Limits, Tasks: tasks,
+		TimeoutMS: timeout.Milliseconds(), Sandbox: o.Sandbox, Limits: o.Limits, Tasks: tasks,
 	}
 	reqJSON, err := json.Marshal(req)
 	if err != nil {
@@ -178,10 +182,13 @@ func Run(ctx context.Context, tr transport.Transport, o Options, tasks []protoco
 			return nil, fmt.Errorf("collector: upload printed %q", prep.Stdout)
 		}
 		cmd := shWrap(s.root(dir))
+		// Never twice: a re-run would start a second root collector, or
+		// find the upload already removed by the first.
+		once := transport.WithoutRetry(ctx)
 		if p, ok := tr.(transport.Privileged); ok {
-			out, err = p.RunPrivileged(ctx, cmd)
+			out, err = p.RunPrivileged(once, cmd)
 		} else {
-			out, err = tr.Run(ctx, "sudo -n "+cmd)
+			out, err = tr.Run(once, "sudo -n "+cmd)
 		}
 		if err != nil || out.ExitCode != 0 {
 			// Root removes the upload on its way out; if sudo never ran,
@@ -224,6 +231,8 @@ func scriptError(r transport.Result) error {
 		return fmt.Errorf("collector: no writable directory on the target allows running programs (noexec mounts or an exec policy such as fapolicyd): %s", msg)
 	case protocol.ExitIntegrity:
 		return fmt.Errorf("collector: upload check failed: %s", msg)
+	case protocol.ExitSandbox:
+		return fmt.Errorf("collector: not run, the target cannot sandbox it as collector_sandbox requires: %s", msg)
 	case 137:
 		return fmt.Errorf("collector: killed on the target (timeout or memory limit): %s", msg)
 	}

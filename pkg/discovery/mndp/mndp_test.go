@@ -81,3 +81,14 @@ func TestListen(t *testing.T) {
 		t.Fatal("no announcement")
 	}
 }
+
+// MNDP is unauthenticated: control characters in a field become spaces.
+func TestDecodeControlChars(t *testing.T) {
+	a, err := Decode(Encode(Announcement{Identity: "x\x1b[2J", Board: "hAP\n  - name: rogue\r ", IPv4: "10.0.10.9"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Board != "hAP   - name: rogue" || a.Identity != "x [2J" {
+		t.Errorf("Decode kept control characters: %q %q", a.Board, a.Identity)
+	}
+}

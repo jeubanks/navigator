@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Port is the MNDP UDP port.
@@ -146,8 +147,19 @@ func Encode(a Announcement) []byte {
 	return b
 }
 
+// text decodes a string field. MNDP is unauthenticated broadcast, so a
+// field can hold anything: control characters (line breaks, terminal
+// escapes) become spaces before the text reaches tables, the TUI or a
+// comment in navigator.yaml.
 func text(v []byte) string {
-	return strings.TrimSpace(strings.ToValidUTF8(strings.TrimRight(string(v), "\x00"), ""))
+	s := strings.ToValidUTF8(strings.TrimRight(string(v), "\x00"), "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
 }
 
 // Request is the refresh packet that asks devices to announce now.

@@ -118,6 +118,9 @@ access:
       # collector_max_memory_mb: 256 # hard memory limit; a quarter of it is the soft limit
       # collector_cpus: 1            # GOMAXPROCS
       # collector_nice: 19
+      # collector_sandbox: warn      # warn (run anyway; a check warns when the kernel has no Landlock),
+      #                              # files (refuse to run without Landlock file rules) or
+      #                              # full (also TCP rules, Linux 6.7+)
       # NFS client checks (module netfs; defaults shown). nav never opens a path on
       # a network mount: a hung hard mount would block it, unkillably.
       # netfs_sample_s: 5            # seconds between two mountstats readings; 0 off

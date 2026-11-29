@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jeubanks/navigator/pkg/collector"
 	"github.com/jeubanks/navigator/pkg/collector/protocol"
 	"github.com/jeubanks/navigator/pkg/inventory"
 	"github.com/jeubanks/navigator/pkg/module"
@@ -552,6 +553,14 @@ func (*Module) Check(ctx context.Context, env *module.Env) ([]module.CheckResult
 			why = h.collector.Error
 		}
 		out = append(out, skip("netfs.read-probe", "netfs_read_probe needs the collector: "+orUnknown(why)))
+	}
+	if h.collector.Ran {
+		r := module.CheckResult{ID: "netfs.collector-sandbox", Status: module.StatusPass}
+		var warn bool
+		if warn, r.Message = collector.SandboxVerdict(h.collector.Sandbox); warn {
+			r.Status = module.StatusWarn
+		}
+		out = append(out, r)
 	}
 	var latency module.CheckResult
 	for _, r := range out {

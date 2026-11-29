@@ -5,6 +5,7 @@ package agent
 import (
 	"bufio"
 	"os"
+	"path/filepath"
 
 	"github.com/jeubanks/navigator/pkg/collector/protocol"
 )
@@ -14,8 +15,10 @@ func enterAndRead(FS, int) protocol.Netns {
 	return protocol.Netns{Error: "network namespaces are read only on Linux"}
 }
 
-func readResolv(path string) *protocol.DNS {
-	f, err := os.Open(path)
+// readResolv reads rel under root. Only Linux reads container roots, so
+// a plain open is enough here.
+func readResolv(root, rel string) *protocol.DNS {
+	f, err := os.Open(filepath.Join(root, rel))
 	if err != nil {
 		return nil
 	}
